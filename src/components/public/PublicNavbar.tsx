@@ -84,7 +84,7 @@ export function PublicNavbar() {
                 </span>
               </div>
               <span className="text-[10px] text-muted-foreground font-semibold tracking-wider uppercase">
-                Cloud OS • PC, Android &amp; iPhone
+                Cloud OS • Windows &amp; Web
               </span>
             </div>
           </Link>

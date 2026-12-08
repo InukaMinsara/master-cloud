@@ -128,9 +128,7 @@ export function App() {
         <Route path="/contact" element={<ContactPage />} />
       </Route>
 
-      {/* ─── 2. STANDALONE COMPANION & AUTH ROUTES ─── */}
-      <Route path="/companion" element={<MobileCompanionPage />} />
-      <Route path="/drive-app" element={<MobileCompanionPage />} />
+      {/* ─── 2. STANDALONE SHARE & AUTH ROUTES ─── */}
       <Route path="/share/:token" element={<PublicSharePage />} />
       <Route path="/request/:token" element={<FileRequestPage />} />
       <Route path="/login" element={<LoginPage />} />
