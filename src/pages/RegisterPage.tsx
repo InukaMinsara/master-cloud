@@ -40,6 +40,13 @@ export function RegisterPage() {
     e.preventDefault();
     if (!displayName.trim() || !email.trim() || !password) return;
 
+    const { validatePasswordStrength } = await import('@/security/MasterIdentityShield');
+    const pwCheck = validatePasswordStrength(password);
+    if (!pwCheck.valid) {
+      toast.error(pwCheck.errors.join(' • '));
+      return;
+    }
+
     setIsLoading(true);
     try {
       const res = await signup(email.trim(), password, displayName.trim());
@@ -56,20 +63,20 @@ export function RegisterPage() {
 
   return (
     <div className="relative min-h-screen flex items-center justify-center p-4 bg-background select-none overflow-hidden">
-      {/* 3D Ambient Glowing Gradient Background Orbs */}
-      <div className="absolute top-1/4 -left-32 w-96 h-96 bg-primary/25 rounded-full blur-[130px] pointer-events-none animate-pulse" />
-      <div className="absolute bottom-1/4 -right-32 w-96 h-96 bg-blue-600/20 rounded-full blur-[140px] pointer-events-none" />
-      <div className="absolute -top-20 right-1/4 w-80 h-80 bg-purple-600/15 rounded-full blur-[150px] pointer-events-none" />
+      {/* 3D Ambient Glowing Gradient Background Orbs (static to avoid continuous GPU blur recomputation) */}
+      <div className="absolute top-1/4 -left-32 w-96 h-96 bg-primary/25 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-1/4 -right-32 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute -top-20 right-1/4 w-80 h-80 bg-purple-600/15 rounded-full blur-3xl pointer-events-none" />
 
       {/* Subtle 3D Perspective Floating Badges (Desktop) */}
-      <div className="hidden lg:block absolute left-12 top-24 pointer-events-none animate-bounce" style={{ animationDuration: '4s' }}>
-        <div className="flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-card/60 backdrop-blur-xl border border-white/10 shadow-xl shadow-black/5 text-xs font-semibold text-foreground">
+      <div className="hidden lg:block absolute left-12 top-24 pointer-events-none">
+        <div className="flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-card/85 border border-white/10 shadow-xl shadow-black/5 text-xs font-semibold text-foreground">
           <Sparkles className="h-4 w-4 text-primary" />
           <span>Instant 10 TB Free Storage</span>
         </div>
       </div>
-      <div className="hidden lg:block absolute right-12 bottom-24 pointer-events-none animate-bounce" style={{ animationDuration: '5s' }}>
-        <div className="flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-card/60 backdrop-blur-xl border border-white/10 shadow-xl shadow-black/5 text-xs font-semibold text-foreground">
+      <div className="hidden lg:block absolute right-12 bottom-24 pointer-events-none">
+        <div className="flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-card/85 border border-white/10 shadow-xl shadow-black/5 text-xs font-semibold text-foreground">
           <ShieldCheck className="h-4 w-4 text-emerald-500" />
           <span>Zero-Disk Cloud Footprint</span>
         </div>

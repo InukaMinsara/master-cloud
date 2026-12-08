@@ -11,11 +11,13 @@ import {
   Type,
   Layout,
   Sparkles,
+  Languages,
 } from 'lucide-react';
 import { useVideoPlayerStore, SubtitleSettings } from '@/stores/videoPlayerStore';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { groqService } from '@/features/ai/services/groqService';
+import { translateSubtitlesWithAI } from '@/services/subtitleParser';
 
 export function SubtitleStudioModal() {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -32,6 +34,49 @@ export function SubtitleStudioModal() {
   const setActivePanel = useVideoPlayerStore((s) => s.setActivePanel);
 
   const [isGeneratingAiSubtitles, setIsGeneratingAiSubtitles] = useState(false);
+  const [targetLang, setTargetLang] = useState('Spanish');
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [translateProgress, setTranslateProgress] = useState(0);
+
+  const handleTranslateSubtitles = async () => {
+    const activeTrack = subtitleTracks.find((t) => t.id === activeSubtitleTrackId);
+    if (!activeTrack || activeTrack.cues.length === 0) {
+      toast.error('Select an active subtitle track with cues to translate.');
+      return;
+    }
+
+    setIsTranslating(true);
+    setTranslateProgress(0);
+    toast.info(`Master Extreme translating ${activeTrack.cues.length} cues to ${targetLang}...`);
+
+    try {
+      const translated = await translateSubtitlesWithAI(
+        activeTrack.cues,
+        targetLang,
+        (pct) => setTranslateProgress(pct)
+      );
+
+      const trackId = `sub_trans_${Date.now()}`;
+      const newTrack = {
+        id: trackId,
+        label: `[${targetLang.slice(0, 2).toUpperCase()}] ${activeTrack.label} (${targetLang})`,
+        language: targetLang.toLowerCase(),
+        cues: translated,
+      };
+
+      useVideoPlayerStore.setState((state) => ({
+        subtitleTracks: [...state.subtitleTracks, newTrack],
+        activeSubtitleTrackId: trackId,
+      }));
+
+      toast.success(`Subtitles successfully translated to ${targetLang}!`);
+    } catch (err: any) {
+      toast.error(`AI Translation error: ${err.message || err}`);
+    } finally {
+      setIsTranslating(false);
+      setTranslateProgress(0);
+    }
+  };
 
   const handleAutoGenerateSubtitles = async () => {
     const { videoSrc, videoFile, duration } = useVideoPlayerStore.getState();
@@ -150,13 +195,13 @@ export function SubtitleStudioModal() {
                 className="h-7 text-[11px] gap-1.5 border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/10 rounded-lg cursor-pointer"
               >
                 <Upload className="w-3 h-3" />
-                <span>Load SRT / VTT</span>
+                <span>Load SRT / VTT / ASS</span>
               </Button>
             </div>
             <input
               type="file"
               ref={fileInputRef}
-              accept=".srt,.vtt,text/vtt"
+              accept=".srt,.vtt,.ass,.ssa,text/vtt,text/plain"
               className="hidden"
               onChange={handleFileUpload}
             />
@@ -196,6 +241,41 @@ export function SubtitleStudioModal() {
               </button>
             ))}
           </div>
+
+          {/* Feature 39: AI Subtitle Translation */}
+          {activeSubtitleTrackId && subtitleTracks.length > 0 && (
+            <div className="p-3 rounded-xl bg-purple-950/30 border border-purple-500/30 space-y-2.5 mt-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-purple-200 flex items-center gap-1.5">
+                  <Languages className="w-4 h-4 text-purple-400" /> AI Subtitle Translation (Feature 39)
+                </span>
+                <span className="text-[10px] text-purple-300/70 font-mono">Master Extreme</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={targetLang}
+                  onChange={(e) => setTargetLang(e.target.value)}
+                  disabled={isTranslating}
+                  className="bg-neutral-900 border border-neutral-700 text-white text-xs rounded-lg px-2.5 py-1.5 flex-1 outline-none cursor-pointer"
+                >
+                  {['Spanish', 'French', 'German', 'Japanese', 'Chinese', 'Sinhala', 'Hindi', 'Italian', 'Russian', 'Portuguese', 'Korean', 'Arabic'].map((l) => (
+                    <option key={l} value={l}>
+                      Translate to {l}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="gradient"
+                  size="sm"
+                  disabled={isTranslating}
+                  onClick={handleTranslateSubtitles}
+                  className="h-8 text-xs font-semibold px-3 rounded-lg shadow-sm shrink-0"
+                >
+                  {isTranslating ? `Translating (${translateProgress}%)...` : 'Translate'}
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 2. Subtitle Sync Offset */}

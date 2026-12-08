@@ -12,7 +12,7 @@
 
 import React from 'react';
 import { ModelFamily } from '../types/aiTypes';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, Zap, Code2, Layers } from 'lucide-react';
 
 interface ModelFamilyLogoProps {
   family?: ModelFamily | string;
@@ -24,15 +24,19 @@ interface ModelFamilyLogoProps {
 /**
  * Resolves the model family category from model ID or explicit family tag.
  */
-export function resolveModelFamily(modelId?: string, family?: ModelFamily | string): ModelFamily {
+export function resolveModelFamily(modelId?: string, family?: ModelFamily | string): ModelFamily | 'fast' | 'coder' | 'extreme' {
   if (family && family !== 'general') {
-    return family as ModelFamily;
+    return family as any;
   }
   if (!modelId) return 'general';
 
   const m = modelId.toLowerCase();
 
-  if (m.includes('gemini') || m.includes('gemma')) return 'gemini';
+  if (m === 'profile:fast' || m === 'fast') return 'fast';
+  if (m === 'profile:coder' || m === 'coder') return 'coder';
+  if (m === 'profile:extreme' || m === 'extreme') return 'extreme';
+
+  if (m.includes('gemini') || m.includes('gemma') || m.includes('google') || m.includes('antigravity')) return 'gemini';
   if (m.includes('claude') || m.includes('anthropic')) return 'claude';
   if (m.includes('deepseek')) return 'deepseek';
   if (m.includes('qwen') || m.includes('tongyi')) return 'qwen';
@@ -60,6 +64,36 @@ export function ModelFamilyLogo({
   const resolvedFamily = resolveModelFamily(modelId, family);
 
   switch (resolvedFamily) {
+    case 'fast':
+      return (
+        <span
+          className={`inline-flex items-center justify-center shrink-0 ${className}`}
+          title="Master Fast (Groq LPU)"
+        >
+          <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400/20" />
+        </span>
+      );
+
+    case 'coder':
+      return (
+        <span
+          className={`inline-flex items-center justify-center shrink-0 ${className}`}
+          title="Master Coder (Claude + Gemini + GPT)"
+        >
+          <Code2 className="w-3.5 h-3.5 text-cyan-400" />
+        </span>
+      );
+
+    case 'extreme':
+      return (
+        <span
+          className={`inline-flex items-center justify-center shrink-0 ${className}`}
+          title="Master Extreme (Omni-Provider Central Brain)"
+        >
+          <Layers className="w-3.5 h-3.5 text-purple-400" />
+        </span>
+      );
+
     // 1. OpenAI / GPT Family Logo
     case 'gpt':
       return (

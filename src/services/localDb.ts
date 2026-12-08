@@ -319,7 +319,6 @@ function encodeSharePayload(item: FileItem | FolderItem, link: ShareLinkRecord):
     m: isFolder ? 'application/x-directory' : (file?.mime_type || 'application/octet-stream'),
     p: isFolder ? '' : (TelegramCloudService.resolveDirectCloudUrl(file?.storage_path) || TelegramCloudService.resolveDirectCloudUrl(file?.name) || file?.storage_path || ''),
     o: item.owner?.display_name || 'MASTER CLOUD User',
-    h: link.password_hash || undefined,
     hp: link.has_password ? 1 : 0,
     dl: link.allow_download ? 1 : 0,
     exp: link.expires_at ? new Date(link.expires_at).getTime() : null,
@@ -347,7 +346,7 @@ function decodeSharePayload(encoded: string): { link: ShareLinkRecord; item: Fil
       token: p.t,
       permission: 'viewer',
       password_hash: p.h || null,
-      has_password: Boolean(p.hp && p.h),
+      has_password: Boolean(p.hp),
       allow_download: p.dl !== 0,
       expires_at: p.exp ? new Date(p.exp).toISOString() : null,
       max_downloads: null,
@@ -680,8 +679,8 @@ class LocalDatabaseService {
     const activeUserId = this.currentUser.id;
     const activeEmail = (this.currentUser.email || '').trim().toLowerCase();
 
-    // Master account & admins see master files
-    const isMasterUser = activeEmail === 'immaster2024@gmail.com' || activeEmail.startsWith('admin@');
+    // Only verified admin role sees cross-owner files in local workspace
+    const isMasterUser = this.currentUser.role === 'admin';
     if (isMasterUser) {
       return true;
     }
@@ -698,6 +697,78 @@ class LocalDatabaseService {
 
     // Never show another user's or admin's personal files to regular users!
     return false;
+  }
+
+  // --- Secure Local Account Registry (salted SHA-256 via Web Crypto) ---
+  private async hashLocalPassword(password: string, existingSaltHex?: string): Promise<string> {
+    const saltHex = existingSaltHex || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${saltHex}:${password}`));
+    const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    return `mc_sha256$${saltHex}$${hex}`;
+  }
+
+  async registerLocalAccount(email: string, password: string, displayName: string): Promise<{ user: ProfileRecord | null; error?: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    const { validatePasswordStrength } = await import('@/security/MasterIdentityShield');
+    const pwCheck = validatePasswordStrength(password);
+    if (!pwCheck.valid) {
+      return { user: null, error: pwCheck.errors.join('; ') };
+    }
+    const credsKey = DB_PREFIX + 'local_credentials_v1';
+    const creds = typeof localStorage !== 'undefined' ? JSON.parse(localStorage.getItem(credsKey) || '{}') : {};
+    if (creds[cleanEmail]) {
+      return { user: null, error: 'Account already exists. Please sign in.' };
+    }
+    const userId = 'usr-' + generateSecureToken(16);
+    const passwordHash = await this.hashLocalPassword(password);
+    creds[cleanEmail] = { id: userId, email: cleanEmail, displayName: displayName || cleanEmail.split('@')[0], role: 'user', passwordHash };
+    if (typeof localStorage !== 'undefined') localStorage.setItem(credsKey, JSON.stringify(creds));
+
+    const newUser: ProfileRecord = {
+      id: userId,
+      email: cleanEmail,
+      display_name: creds[cleanEmail].displayName,
+      avatar_url: null,
+      role: 'user',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    this.setCurrentUser(newUser);
+    await this.logActivity('account', newUser.id, newUser.display_name || cleanEmail, 'signup', { email: cleanEmail });
+    return { user: newUser };
+  }
+
+  async authenticateLocalAccount(email: string, password: string): Promise<{ user: ProfileRecord | null; error?: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    const credsKey = DB_PREFIX + 'local_credentials_v1';
+    const creds = typeof localStorage !== 'undefined' ? JSON.parse(localStorage.getItem(credsKey) || '{}') : {};
+    const rec = creds[cleanEmail];
+    if (!rec || typeof rec.passwordHash !== 'string') {
+      return { user: null, error: 'Invalid credentials or account not registered locally. Sign up or use verified OAuth.' };
+    }
+    const parts = rec.passwordHash.split('$');
+    if (parts.length !== 3) {
+      return { user: null, error: 'Corrupted local credential record' };
+    }
+    const computed = await this.hashLocalPassword(password, parts[1]);
+    if (computed !== rec.passwordHash) {
+      return { user: null, error: 'Incorrect email or password.' };
+    }
+    const user: ProfileRecord = {
+      id: rec.id,
+      email: cleanEmail,
+      display_name: rec.displayName || cleanEmail.split('@')[0],
+      avatar_url: null,
+      role: rec.role === 'admin' ? 'admin' : 'user',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    this.setCurrentUser(user);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('master_cloud_backend_mode', 'local');
+    }
+    await this.logActivity('auth', user.id, cleanEmail, 'login', {});
+    return { user };
   }
 
   // --- Auth / Profile ---
@@ -793,7 +864,7 @@ class LocalDatabaseService {
   }
 
   // --- Local Drive (Z:\ / D:\MasterCloudDrive) Two-Way Sync Helpers ---
-  private getFolderRelPath(folderId: string | null): string {
+  getFolderRelPath(folderId: string | null): string {
     if (!folderId) return '';
     const parts: string[] = [];
     let currId: string | null = folderId;
@@ -805,6 +876,39 @@ class LocalDatabaseService {
       currId = folder.parent_folder_id;
     }
     return parts.join('/');
+  }
+
+  getFileRelPath(file: { parent_folder_id: string | null; name: string; storage_path?: string }): string {
+    if (file.storage_path?.startsWith('zdrive:')) {
+      return file.storage_path.slice('zdrive:'.length);
+    }
+    const folderRel = this.getFolderRelPath(file.parent_folder_id);
+    return folderRel ? `${folderRel}/${file.name}` : file.name;
+  }
+
+  private async requestLocalDrive(endpoint: string, init?: RequestInit): Promise<Response | null> {
+    if (typeof fetch === 'undefined') return null;
+    const isLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1' ||
+        Boolean((window as any).masterCloudDesktop));
+    const candidates = isLocalHost
+      ? [`/api/local-drive/${endpoint}`, `http://127.0.0.1:8766/api/local-drive/${endpoint}`]
+      : [`http://127.0.0.1:8766/api/local-drive/${endpoint}`, `/api/local-drive/${endpoint}`];
+
+    for (const url of candidates) {
+      try {
+        const res = await fetch(url, init);
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && !contentType.includes('text/html')) {
+          return res;
+        }
+      } catch {
+        // Try next endpoint
+      }
+    }
+    return null;
   }
 
   private guessMimeType(ext: string): string {
@@ -846,52 +950,58 @@ class LocalDatabaseService {
   }
 
   private syncCacheTimestamps = new Map<string, number>();
+  private inFlightSyncs = new Map<string, Promise<void>>();
 
-  async syncWithLocalDrive(parentFolderId: string | null = null): Promise<void> {
+  async syncWithLocalDrive(parentFolderId: string | null = null, force: boolean = false): Promise<void> {
     if (typeof window === 'undefined' || typeof fetch === 'undefined') return;
 
     const cacheKey = parentFolderId || '__root__';
+    const existingFlight = this.inFlightSyncs.get(cacheKey);
+    if (existingFlight) {
+      await existingFlight;
+      if (!force) return;
+    }
+
     const now = Date.now();
     const lastSync = this.syncCacheTimestamps.get(cacheKey) || 0;
-    if (now - lastSync < 3000) {
+    if (!force && now - lastSync < 2000) {
       return;
     }
-    this.syncCacheTimestamps.set(cacheKey, now);
 
+    const run = this._runSyncWithLocalDrive(parentFolderId);
+    this.inFlightSyncs.set(cacheKey, run);
+    try {
+      await run;
+    } finally {
+      this.inFlightSyncs.delete(cacheKey);
+      this.syncCacheTimestamps.set(cacheKey, Date.now());
+    }
+  }
+
+  private async _runSyncWithLocalDrive(parentFolderId: string | null): Promise<void> {
     try {
       const parentRel = this.getFolderRelPath(parentFolderId);
       const queryParam = parentRel ? encodeURIComponent(parentRel) : '__root__';
       const currentEmail = (this.currentUser?.email || '').trim().toLowerCase();
       if (!currentEmail) return;
 
-      let res: Response | null = null;
-      try {
-        res = await fetch(`http://127.0.0.1:8766/api/local-drive/list?parent=${queryParam}&user=${encodeURIComponent(currentEmail)}`);
-        if (!res.ok) throw new Error();
-      } catch {
-        try {
-          res = await fetch(`/api/local-drive/list?parent=${queryParam}&user=${encodeURIComponent(currentEmail)}`);
-          if (!res.ok) throw new Error();
-        } catch {
-          // Local background daemon offline or on Netlify without daemon — return gracefully
-          return;
-        }
-      }
+      const res = await this.requestLocalDrive(`list?parent=${queryParam}&user=${encodeURIComponent(currentEmail)}`);
+      if (!res) return;
+
       const data = await res.json().catch(() => null);
       if (!data?.ok || data?.isMounted === false || !Array.isArray(data.items)) return;
 
       const driveUser = (data.user || '').trim().toLowerCase();
       if (!driveUser || driveUser !== currentEmail) {
-        // Drive does not match this user! Request background user switch
         try {
-          fetch('http://127.0.0.1:8766/api/user/switch', {
+          fetch('/api/user/switch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ user: currentEmail }),
           }).catch(() => {});
         } catch { /* ignore */ }
         // STRICT ACCOUNT ISOLATION: Purge stale zdrive items and DO NOT ingest items from other user!
-        this.files = this.files.filter(f => !f.storage_path.startsWith('zdrive:'));
+        this.files = this.files.filter(f => !f.storage_path.startsWith('zdrive:') && !f.id.startsWith('zfile-'));
         this.folders = this.folders.filter(f => !f.id.startsWith('zfolder-'));
         saveTable('folders', this.folders);
         saveTable('files', this.files);
@@ -905,35 +1015,43 @@ class LocalDatabaseService {
         isDir: boolean;
         parentRelPath: string | null;
         size: number;
+        storagePath?: string;
+        cloudUrls?: string[];
         mtime: string;
         birthtime: string;
       }> = data.items;
 
-      // Build folder lookup maps: relPath -> folder.id
+      // Build folder lookup maps: relPath (lowercase) -> folder.id
       const folderMapByRel = new Map<string, string>();
       for (const f of this.folders) {
         if (!f.deleted_at) {
           const rel = this.getFolderRelPath(f.id);
-          folderMapByRel.set(rel, f.id);
+          if (rel) folderMapByRel.set(rel.toLowerCase(), f.id);
         }
       }
+      if (parentFolderId && parentRel) {
+        folderMapByRel.set(parentRel.toLowerCase(), parentFolderId);
+      }
 
-      const existingFileByPath = new Map<string, FileRecord>();
+      const existingFileByRel = new Map<string, FileRecord>();
       for (const f of this.files) {
-        if (!f.deleted_at && f.storage_path) {
-          existingFileByPath.set(f.storage_path, f);
+        if (!f.deleted_at) {
+          const rel = this.getFileRelPath(f);
+          if (rel) existingFileByRel.set(rel.toLowerCase(), f);
+          if (f.storage_path) existingFileByRel.set(f.storage_path.toLowerCase(), f);
         }
       }
 
       let changed = false;
 
-      // 1. Sync folders in order of shortest relPath (root folders first)
+      // 1. Sync folders in current view
       const diskFolders = diskItems.filter(i => i.isDir).sort((a, b) => a.relPath.length - b.relPath.length);
+      const diskFolderRelSet = new Set(diskFolders.map(i => i.relPath.toLowerCase()));
       for (const item of diskFolders) {
-        let folderId = folderMapByRel.get(item.relPath);
+        let folderId = folderMapByRel.get(item.relPath.toLowerCase());
         if (!folderId) {
-          const parentFolderRel = item.parentRelPath || '';
-          const parentFid = parentFolderRel ? (folderMapByRel.get(parentFolderRel) || null) : null;
+          const parentFolderRel = (item.parentRelPath || '').toLowerCase();
+          const parentFid = parentFolderRel ? (folderMapByRel.get(parentFolderRel) || parentFolderId) : null;
           const newFolderId = 'zfolder-' + item.relPath.replace(/[^a-zA-Z0-9_-]/g, '_');
           const newFolder: FolderRecord = {
             id: newFolderId,
@@ -947,18 +1065,37 @@ class LocalDatabaseService {
             updated_at: item.mtime || new Date().toISOString(),
           };
           this.folders.push(newFolder);
-          folderMapByRel.set(item.relPath, newFolderId);
+          folderMapByRel.set(item.relPath.toLowerCase(), newFolderId);
           changed = true;
         }
       }
 
-      // 2. Sync all files across the drive
+      // Prune active Z: folders within this current folder view if deleted on Z:
+      const targetParentLower = (parentRel || '').toLowerCase();
+      const nextFolders = this.folders.filter(f => {
+        if (f.deleted_at || !f.id.startsWith('zfolder-')) return true;
+        const rel = this.getFolderRelPath(f.id);
+        const idx = rel.lastIndexOf('/');
+        const pRel = idx >= 0 ? rel.slice(0, idx).toLowerCase() : '';
+        if (pRel !== targetParentLower) return true;
+        return Boolean(rel && diskFolderRelSet.has(rel.toLowerCase()));
+      });
+      if (nextFolders.length !== this.folders.length) {
+        this.folders = nextFolders;
+        changed = true;
+      }
+
+      // 2. Sync files in current folder view
       const diskFiles = diskItems.filter(i => !i.isDir);
+      const diskFileRelSet = new Set(diskFiles.map(i => i.relPath.toLowerCase()));
       for (const item of diskFiles) {
-        const itemStoragePath = (item as any).storagePath || ((item as any).cloudUrls && (item as any).cloudUrls[0]) || `zdrive:${item.relPath}`;
-        const existing = existingFileByPath.get(itemStoragePath) || existingFileByPath.get(`zdrive:${item.relPath}`);
-        const parentFolderRel = item.parentRelPath || '';
-        const parentFid = parentFolderRel ? (folderMapByRel.get(parentFolderRel) || null) : null;
+        const itemStoragePath = item.storagePath || (item.cloudUrls && item.cloudUrls[0]) || `zdrive:${item.relPath}`;
+        const existing =
+          existingFileByRel.get(item.relPath.toLowerCase()) ||
+          existingFileByRel.get(`zdrive:${item.relPath}`.toLowerCase()) ||
+          existingFileByRel.get(itemStoragePath.toLowerCase());
+        const parentFolderRel = (item.parentRelPath || '').toLowerCase();
+        const parentFid = parentFolderRel ? (folderMapByRel.get(parentFolderRel) || parentFolderId) : null;
 
         if (!existing) {
           const ext = getFileExtension(item.name);
@@ -979,15 +1116,15 @@ class LocalDatabaseService {
             updated_at: item.mtime || new Date().toISOString(),
           };
           this.files.push(newFile);
-          existingFileByPath.set(itemStoragePath, newFile);
+          existingFileByRel.set(item.relPath.toLowerCase(), newFile);
           changed = true;
         } else {
-          if (existing.size_bytes !== item.size) {
+          if (existing.size_bytes !== item.size && item.size > 0) {
             existing.size_bytes = item.size;
             existing.updated_at = item.mtime;
             changed = true;
           }
-          if (existing.storage_path !== itemStoragePath && itemStoragePath.startsWith('http')) {
+          if (existing.storage_path !== itemStoragePath && (itemStoragePath.startsWith('http') || itemStoragePath.startsWith('tgcloud:'))) {
             existing.storage_path = itemStoragePath;
             changed = true;
           }
@@ -998,14 +1135,55 @@ class LocalDatabaseService {
         }
       }
 
+      // Prune active Z: files within this current folder view if deleted directly on Z:
+      const nextFiles = this.files.filter(f => {
+        if (f.deleted_at) return true;
+        if (!f.id.startsWith('zfile-') && !f.storage_path.startsWith('zdrive:')) return true;
+        const rel = this.getFileRelPath(f);
+        const idx = rel.lastIndexOf('/');
+        const pRel = idx >= 0 ? rel.slice(0, idx).toLowerCase() : '';
+        if (pRel !== targetParentLower) return true;
+        return Boolean(rel && diskFileRelSet.has(rel.toLowerCase()));
+      });
+      if (nextFiles.length !== this.files.length) {
+        this.files = nextFiles;
+        changed = true;
+      }
+
       if (changed) {
         saveTable('folders', this.folders);
         saveTable('files', this.files);
         this.notifyStorageUpdated();
       }
     } catch {
-      // Offline or Vite middleware not running — ignore gracefully
+      // Offline or background daemon not running — ignore gracefully
     }
+  }
+
+  getFoldersByRelPath(parentRel: string): FolderItem[] {
+    const cleanTarget = (parentRel || '').replace(/^[/\\]+|[/\\]+$/g, '').toLowerCase();
+    return this.folders
+      .filter(f => !f.deleted_at && this.isItemVisible(f.owner_id))
+      .filter(f => {
+        const fullRel = this.getFolderRelPath(f.id);
+        const idx = fullRel.lastIndexOf('/');
+        const pRel = idx >= 0 ? fullRel.slice(0, idx).toLowerCase() : '';
+        return pRel === cleanTarget;
+      })
+      .map(f => ({ ...f, item_count: 0 }));
+  }
+
+  getFilesByRelPath(parentRel: string): FileItem[] {
+    const cleanTarget = (parentRel || '').replace(/^[/\\]+|[/\\]+$/g, '').toLowerCase();
+    return this.files
+      .filter(f => !f.deleted_at && this.isItemVisible(f.owner_id))
+      .filter(f => {
+        const fullRel = this.getFileRelPath(f);
+        const idx = fullRel.lastIndexOf('/');
+        const pRel = idx >= 0 ? fullRel.slice(0, idx).toLowerCase() : '';
+        return pRel === cleanTarget;
+      })
+      .map(f => ({ ...f }));
   }
 
   // --- Folders ---
@@ -1070,14 +1248,12 @@ class LocalDatabaseService {
     this.folders.push(newFolder);
     saveTable('folders', this.folders);
 
-    // Also create the real folder on Z:\ (D:\MasterCloudDrive)
-    if (typeof fetch !== 'undefined') {
-      fetch('/api/local-drive/fs-op', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ op: 'mkdir', relPath }),
-      }).catch(() => {});
-    }
+    // Also create the real folder on Z:\
+    await this.requestLocalDrive('fs-op', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'mkdir', relPath }),
+    }).catch(() => {});
 
     await this.logActivity('folder', newFolder.id, newFolder.name, 'copy', { action: 'create' });
     return newFolder;
@@ -1119,8 +1295,8 @@ class LocalDatabaseService {
     const newRelPath = this.getFolderRelPath(folder.id);
     saveTable('folders', this.folders);
 
-    if (typeof fetch !== 'undefined' && oldRelPath) {
-      fetch('/api/local-drive/fs-op', {
+    if (oldRelPath) {
+      await this.requestLocalDrive('fs-op', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'rename', relPath: oldRelPath, newRelPath }),
@@ -1141,8 +1317,8 @@ class LocalDatabaseService {
     const newRelPath = this.getFolderRelPath(folder.id);
     saveTable('folders', this.folders);
 
-    if (typeof fetch !== 'undefined' && oldRelPath) {
-      fetch('/api/local-drive/fs-op', {
+    if (oldRelPath) {
+      await this.requestLocalDrive('fs-op', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'rename', relPath: oldRelPath, newRelPath }),
@@ -1172,8 +1348,8 @@ class LocalDatabaseService {
     };
     markDescendants(id);
 
-    if (typeof fetch !== 'undefined' && relPath) {
-      fetch('/api/local-drive/fs-op', {
+    if (relPath) {
+      await this.requestLocalDrive('fs-op', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'trash', relPath }),
@@ -1203,8 +1379,8 @@ class LocalDatabaseService {
     };
     restoreDescendants(id);
 
-    if (typeof fetch !== 'undefined' && relPath) {
-      fetch('/api/local-drive/fs-op', {
+    if (relPath) {
+      await this.requestLocalDrive('fs-op', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'restore', relPath }),
@@ -1230,8 +1406,8 @@ class LocalDatabaseService {
     const fileIds: string[] = [];
     collectIds(id, folderIds, fileIds);
 
-    if (typeof fetch !== 'undefined' && relPath) {
-      fetch('/api/local-drive/fs-op', {
+    if (relPath) {
+      await this.requestLocalDrive('fs-op', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'delete', relPath }),
@@ -1303,20 +1479,14 @@ class LocalDatabaseService {
       onProgress?.(progress, bytesUploaded);
     }
 
-    // 1. Write actual file directly to Z:\ (D:\MasterCloudDrive) via Vite Local Drive Bridge
-    if (typeof fetch !== 'undefined') {
-      try {
-        await fetch('/api/local-drive/upload', {
-          method: 'POST',
-          headers: {
-            'x-file-path': encodeURIComponent(relPath),
-          },
-          body: file,
-        });
-      } catch {
-        // Fallback if offline
-      }
-    }
+    // 1. Write actual file directly to Z:\ (Virtual Cloud Drive) via Local Drive Bridge
+    await this.requestLocalDrive('upload', {
+      method: 'POST',
+      headers: {
+        'x-file-path': encodeURIComponent(relPath),
+      },
+      body: file,
+    }).catch(() => null);
 
     // 2. Upload to Global Multi-CDN Cloud for instant cross-device sharing & streaming
     let finalStoragePath = storagePath;
@@ -1327,6 +1497,16 @@ class LocalDatabaseService {
         });
         if (cloudPath) {
           finalStoragePath = cloudPath;
+          await this.requestLocalDrive('upload', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: file.name,
+              parentRelPath: folderRel,
+              size: file.size,
+              cloudUrl: finalStoragePath,
+            }),
+          }).catch(() => null);
         }
       } catch (err) {
         console.warn('Cloud upload attempt in localDb:', err);
@@ -1493,18 +1673,11 @@ class LocalDatabaseService {
         // Fallback
       }
     }
-    if (storagePath.startsWith('zdrive:') && typeof fetch !== 'undefined') {
-      const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-      if (isLocal) {
-        try {
-          const relPath = storagePath.slice('zdrive:'.length);
-          const res = await fetch(`/api/local-drive/read?path=${encodeURIComponent(relPath)}`);
-          if (res.ok && !res.headers.get('content-type')?.includes('text/html')) {
-            return await res.blob();
-          }
-        } catch {
-          // Fallback to IndexedDB
-        }
+    if (storagePath.startsWith('zdrive:')) {
+      const relPath = storagePath.slice('zdrive:'.length);
+      const res = await this.requestLocalDrive(`read?path=${encodeURIComponent(relPath)}`);
+      if (res) {
+        return await res.blob();
       }
     }
     const stored = await binaryStorage.getBlob(storagePath);
@@ -1533,17 +1706,17 @@ class LocalDatabaseService {
     const file = this.files.find(f => f.id === id);
     if (!file) throw new Error('File not found');
     const cleanNewName = newName.trim();
-    if (file.storage_path.startsWith('zdrive:') && typeof fetch !== 'undefined') {
-      const oldRel = file.storage_path.slice('zdrive:'.length);
-      const folderRel = this.getFolderRelPath(file.parent_folder_id);
-      const newRel = folderRel ? `${folderRel}/${cleanNewName}` : cleanNewName;
+    const oldRel = this.getFileRelPath(file);
+    const folderRel = this.getFolderRelPath(file.parent_folder_id);
+    const newRel = folderRel ? `${folderRel}/${cleanNewName}` : cleanNewName;
+    if (file.storage_path.startsWith('zdrive:')) {
       file.storage_path = `zdrive:${newRel}`;
-      fetch('/api/local-drive/fs-op', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ op: 'rename', relPath: oldRel, newRelPath: newRel }),
-      }).catch(() => {});
     }
+    this.requestLocalDrive('fs-op', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'rename', relPath: oldRel, newRelPath: newRel }),
+    }).catch(() => {});
     file.name = cleanNewName;
     file.extension = getFileExtension(cleanNewName);
     file.updated_at = new Date().toISOString();
@@ -1555,17 +1728,17 @@ class LocalDatabaseService {
   async moveFile(id: string, newParentFolderId: string | null): Promise<FileRecord> {
     const file = this.files.find(f => f.id === id);
     if (!file) throw new Error('File not found');
-    if (file.storage_path.startsWith('zdrive:') && typeof fetch !== 'undefined') {
-      const oldRel = file.storage_path.slice('zdrive:'.length);
-      const folderRel = this.getFolderRelPath(newParentFolderId);
-      const newRel = folderRel ? `${folderRel}/${file.name}` : file.name;
+    const oldRel = this.getFileRelPath(file);
+    const folderRel = this.getFolderRelPath(newParentFolderId);
+    const newRel = folderRel ? `${folderRel}/${file.name}` : file.name;
+    if (file.storage_path.startsWith('zdrive:')) {
       file.storage_path = `zdrive:${newRel}`;
-      fetch('/api/local-drive/fs-op', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ op: 'rename', relPath: oldRel, newRelPath: newRel }),
-      }).catch(() => {});
     }
+    this.requestLocalDrive('fs-op', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'rename', relPath: oldRel, newRelPath: newRel }),
+    }).catch(() => {});
     file.parent_folder_id = newParentFolderId;
     file.updated_at = new Date().toISOString();
     saveTable('files', this.files);
@@ -1600,9 +1773,9 @@ class LocalDatabaseService {
   async softDeleteFile(id: string): Promise<void> {
     const file = this.files.find(f => f.id === id);
     if (!file) return;
-    if (file.storage_path.startsWith('zdrive:') && typeof fetch !== 'undefined') {
-      const relPath = file.storage_path.slice('zdrive:'.length);
-      fetch('/api/local-drive/fs-op', {
+    const relPath = this.getFileRelPath(file);
+    if (relPath) {
+      await this.requestLocalDrive('fs-op', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'trash', relPath }),
@@ -1664,9 +1837,9 @@ class LocalDatabaseService {
   async permanentDeleteFile(id: string): Promise<void> {
     const file = this.files.find(f => f.id === id);
     if (file) {
-      if (file.storage_path.startsWith('zdrive:') && typeof fetch !== 'undefined') {
-        const relPath = file.storage_path.slice('zdrive:'.length);
-        fetch('/api/local-drive/fs-op', {
+      const relPath = this.getFileRelPath(file);
+      if (relPath) {
+        await this.requestLocalDrive('fs-op', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ op: 'delete', relPath }),
@@ -1903,6 +2076,14 @@ class LocalDatabaseService {
     expiresAt?: string | null;
   }): Promise<ShareLinkRecord & { share_url?: string; encoded_data?: string }> {
     const token = generateSecureToken(16);
+    let shareHash: string | null = null;
+    if (options.password) {
+      if (typeof crypto !== 'undefined' && crypto.subtle) {
+        shareHash = await this.hashLocalPassword(options.password);
+      } else {
+        throw new Error('Secure Web Crypto hashing unavailable for share link password');
+      }
+    }
     const newLink: ShareLinkRecord & { share_url?: string; encoded_data?: string } = {
       id: 'link-' + Date.now(),
       resource_type: options.resourceType,
@@ -1910,7 +2091,7 @@ class LocalDatabaseService {
       creator_id: this.currentUser?.id || 'usr-master',
       token,
       permission: options.permission || 'viewer',
-      password_hash: options.password ? btoa(options.password) : null,
+      password_hash: shareHash,
       has_password: Boolean(options.hasPassword && options.password),
       allow_download: options.allowDownload ?? true,
       expires_at: options.expiresAt || null,
@@ -1937,17 +2118,19 @@ class LocalDatabaseService {
       // Save to unpartitioned global public shares registry in localStorage
       saveGlobalPublicShare(token, newLink, fullItem);
 
-      // Also sync to local backend (if Vite plugin or daemon running)
+      // Also sync to local backend with raw password over localhost ONLY (never in public share URL!)
       if (typeof fetch !== 'undefined') {
-        const payload = { link: newLink, item: fullItem, token };
+        const { getProtectedApiHeaders } = await import('@/security/MasterApiShield');
+        const secHeaders = await getProtectedApiHeaders({ 'Content-Type': 'application/json' });
+        const payload = { link: { ...newLink, password: options.password || '' }, item: fullItem, token };
         fetch('/api/shares/create', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: secHeaders,
           body: JSON.stringify(payload),
         }).catch(() => {});
         fetch('http://127.0.0.1:8766/api/shares/create', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: secHeaders,
           body: JSON.stringify(payload),
         }).catch(() => {});
       }

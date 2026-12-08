@@ -44,7 +44,10 @@ export type ActiveDrawerPanel =
   | 'intelligence'
   | 'analytics'
   | 'organizer'
-  | 'quality';
+  | 'quality'
+  | 'inspector'
+  | 'converter'
+  | 'shortcuts';
 
 export type QualityBoostPreset = 'off' | 'sd-to-hd' | 'hd-to-fhd' | 'fhd-to-4k' | 'anime' | 'custom';
 export type UpscaleTarget = 'auto' | '1080p' | '1440p' | '4k' | 'native';
@@ -184,6 +187,18 @@ interface VideoPlayerState {
   qualitySettings: QualityBoostSettings;
   isAmbilightEnabled: boolean;
 
+  // Pro Playback & Extreme Features
+  isTheaterMode: boolean;
+  skipStep: number;
+  preservesPitch: boolean;
+  volumeBooster: number;
+  isMono: boolean;
+  audioTracks: { id: string; label: string; language?: string }[];
+  activeAudioTrackId: string;
+  hlsLevels: { id: number; height: number; bitrate: number; label: string }[];
+  currentHlsLevel: number;
+  resumePrompt: { show: boolean; time: number } | null;
+
   // ── Actions ─────────────────────────────────────────────────────────────
   loadVideo: (file: File) => void;
   loadUrl: (url: string, name?: string) => void;
@@ -270,6 +285,19 @@ interface VideoPlayerState {
   setQualitySplitPosition: (pos: number) => void;
   toggleAmbilight: () => void;
   setAmbilightEnabled: (enabled: boolean) => void;
+
+  // Pro & Extreme Actions
+  toggleTheaterMode: () => void;
+  setSkipStep: (seconds: number) => void;
+  setPreservesPitch: (preserve: boolean) => void;
+  setVolumeBooster: (boost: number) => void;
+  setMonoMode: (mono: boolean) => void;
+  setAudioTracks: (tracks: { id: string; label: string; language?: string }[]) => void;
+  setAudioTrackId: (id: string) => void;
+  setHlsLevels: (levels: { id: number; height: number; bitrate: number; label: string }[]) => void;
+  setHlsLevel: (level: number) => void;
+  dismissResumePrompt: () => void;
+  acceptResumePrompt: () => void;
 
   closeVideo: () => void;
   reset: () => void;
@@ -363,6 +391,18 @@ const initialState = {
   // Phase 4
   qualitySettings: defaultQualitySettings,
   isAmbilightEnabled: true,
+
+  // Pro & Extreme Features
+  isTheaterMode: false,
+  skipStep: 10,
+  preservesPitch: true,
+  volumeBooster: 1.0,
+  isMono: false,
+  audioTracks: [] as { id: string; label: string; language?: string }[],
+  activeAudioTrackId: 'default',
+  hlsLevels: [] as { id: number; height: number; bitrate: number; label: string }[],
+  currentHlsLevel: -1,
+  resumePrompt: null as { show: boolean; time: number } | null,
 };
 
 let sceneDetectionAbortController: AbortController | null = null;
@@ -437,6 +477,13 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
     get().loadBookmarksForCurrentVideo();
     get().loadScenesForCurrentVideo();
+
+    const mediaId = `${file.name}_${file.size}`;
+    mediaMetadataDb.getMediaItem(mediaId).then((existing) => {
+      if (existing && existing.continueTime > 5) {
+        set({ resumePrompt: { show: true, time: existing.continueTime } });
+      }
+    });
   },
 
   loadUrl: (url, name) => {
@@ -493,6 +540,13 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
     get().loadBookmarksForCurrentVideo();
     get().loadScenesForCurrentVideo();
+
+    const mediaId = `${guessedName}_0`;
+    mediaMetadataDb.getMediaItem(mediaId).then((existing) => {
+      if (existing && existing.continueTime > 5) {
+        set({ resumePrompt: { show: true, time: existing.continueTime } });
+      }
+    });
   },
 
   setPlaying: (playing) => {
@@ -1087,6 +1141,30 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
   setAmbilightEnabled: (enabled) => {
     set({ isAmbilightEnabled: enabled });
+  },
+
+  // Pro & Extreme Actions
+  toggleTheaterMode: () => set((state) => ({ isTheaterMode: !state.isTheaterMode })),
+  setSkipStep: (seconds) => set({ skipStep: seconds }),
+  setPreservesPitch: (preserve) => set({ preservesPitch: preserve }),
+  setVolumeBooster: (boost) => {
+    audioStudioEngine.setVolumeBooster(boost);
+    set({ volumeBooster: boost });
+  },
+  setMonoMode: (mono) => {
+    audioStudioEngine.setMonoMode(mono);
+    set({ isMono: mono });
+  },
+  setAudioTracks: (tracks) => set({ audioTracks: tracks }),
+  setAudioTrackId: (id) => set({ activeAudioTrackId: id }),
+  setHlsLevels: (levels) => set({ hlsLevels: levels }),
+  setHlsLevel: (level) => set({ currentHlsLevel: level }),
+  dismissResumePrompt: () => set({ resumePrompt: null }),
+  acceptResumePrompt: () => {
+    const { resumePrompt } = get();
+    if (resumePrompt) {
+      set({ currentTime: resumePrompt.time, resumePrompt: null });
+    }
   },
 
   // ── Teardown ────────────────────────────────────────────────────────────

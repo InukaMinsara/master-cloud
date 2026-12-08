@@ -85,13 +85,20 @@ export function ShareDialog() {
 
     let targetItem = item;
 
-    // If file is stored on local Z: drive, sync to cloud so remote users/phones can play & download!
+    // If file is stored on local Z: drive, read bytes & sync to cloud so remote users/phones can play & download!
     if (!isFolder && (item as FileItem).storage_path?.startsWith('zdrive:')) {
       const fileItem = item as FileItem;
       setIsSyncingCloud(true);
       try {
-        const cachedBlob = await binaryStorage.getBlob(fileItem.storage_path);
-        if (cachedBlob && typeof navigator !== 'undefined' && navigator.onLine) {
+        let cachedBlob = await binaryStorage.getBlob(fileItem.storage_path);
+        if (!cachedBlob && typeof window !== 'undefined') {
+          const rel = fileItem.storage_path.slice('zdrive:'.length);
+          const localRes = await fetch(`/api/local-drive/read?path=${encodeURIComponent(rel)}`).catch(() => null);
+          if (localRes && localRes.ok && !localRes.headers.get('content-type')?.includes('text/html')) {
+            cachedBlob = await localRes.blob();
+          }
+        }
+        if (cachedBlob && (typeof navigator === 'undefined' || navigator.onLine)) {
           toast.info('Syncing to Cloud Storage for public streaming...');
           const cloudPath = await TelegramCloudService.uploadFile(cachedBlob, fileItem.name, fileItem.mime_type);
           if (cloudPath) {

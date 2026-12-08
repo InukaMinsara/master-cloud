@@ -62,9 +62,35 @@ export function MasterAi2Header() {
   const activeConv = useAiChatStore(
     (s) => s.conversations.find((c) => c.id === s.activeConversationId) || s.conversations[0]
   );
-  const matchedModel = unifiedModels.find((m) => m.id === selectedModelId);
-  const activeModelDisplayName =
-    matchedModel?.name || (selectedModelId.split('/').pop()?.replace(/[-_]/g, ' ') || 'Master AI');
+  const profileSubModel = useAiChatStore((s) => s.profileSubModel);
+  const isCodingTeamMode = useAiChatStore((s) => s.isCodingTeamMode);
+
+  const matchedModel = useMemo(() => {
+    return unifiedModels.find((m) => m.id === selectedModelId);
+  }, [unifiedModels, selectedModelId]);
+
+  let activeModelDisplayName = 'Master AI';
+  if (selectedModelId === 'profile:fast') {
+    const sub = profileSubModel.fast ? unifiedModels.find((m) => m.id === profileSubModel.fast)?.name : 'Auto Speed';
+    activeModelDisplayName = `Master Fast · ${sub}`;
+  } else if (selectedModelId === 'profile:coder') {
+    const sub = isCodingTeamMode
+      ? 'Coding Team (Claude + Gemini + GPT)'
+      : profileSubModel.coder
+        ? unifiedModels.find((m) => m.id === profileSubModel.coder)?.name
+        : 'Auto Code';
+    activeModelDisplayName = `Master Coder · ${sub}`;
+  } else if (selectedModelId === 'profile:extreme') {
+    const sub = profileSubModel.extreme
+      ? unifiedModels.find((m) => m.id === profileSubModel.extreme)?.name
+      : 'Omni Central Brain';
+    activeModelDisplayName = `Master Extreme · ${sub}`;
+  } else if (selectedModelId === 'auto') {
+    activeModelDisplayName = 'Auto (Smart Selection)';
+  } else {
+    activeModelDisplayName =
+      matchedModel?.name || (selectedModelId.split('/').pop()?.replace(/[-_]/g, ' ') || 'Master AI');
+  }
 
   // Modals state
   const [isEditingTitle, setIsEditingTitle] = useState(false);

@@ -268,7 +268,15 @@ loginForm.addEventListener('submit', async (e) => {
   if (btnText) btnText.textContent = 'Mounting 10 TB Virtual Link...';
 
   const email = inputEmail.value.trim();
-  const password = inputPassword.value.trim() || 'mastercloud10tb';
+  const password = inputPassword.value;
+  if (!email || !password) {
+    btnLogin.disabled = false;
+    if (spinner) spinner.classList.add('hidden');
+    if (btnText) btnText.textContent = 'Connect & Mount 10 TB Drive';
+    loginError.textContent = 'Please enter both email and password.';
+    loginError.classList.remove('hidden');
+    return;
+  }
 
   try {
     const res = await login({ email, password });
@@ -297,12 +305,7 @@ btnQuickConnect.addEventListener('click', async () => {
     const res = await window.masterCloudDesktop.getWebSession();
     if (res?.ok && res.session?.email) {
       inputEmail.value = res.session.email;
-      if (res.session.email.toLowerCase() === 'immaster2024@gmail.com') {
-        inputPassword.value = 'arduino2024';
-      } else {
-        inputPassword.value = 'mastercloud10tb';
-      }
-      loginForm.dispatchEvent(new Event('submit'));
+      await refreshState();
     } else {
       // Open Web app so user can sign in with Google or their email
       await window.masterCloudDesktop.openWeb();

@@ -12,12 +12,28 @@ use credential_store::CredentialStore;
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub enum AuthState {
     LoggedOut,
     LoggingIn,
     LoggedIn { user_id: String, email: String, access_token: String },
     Error(String),
+}
+
+impl std::fmt::Debug for AuthState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AuthState::LoggedOut => write!(f, "LoggedOut"),
+            AuthState::LoggingIn => write!(f, "LoggingIn"),
+            AuthState::LoggedIn { user_id, email, .. } => f
+                .debug_struct("LoggedIn")
+                .field("user_id", user_id)
+                .field("email", email)
+                .field("access_token", &"[REDACTED]")
+                .finish(),
+            AuthState::Error(e) => write!(f, "Error({:?})", e),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,11 +55,9 @@ pub struct AuthManager {
 
 impl AuthManager {
     pub fn new(app: &tauri::AppHandle) -> Result<Self> {
-        let config = app.config();
-        let supabase_url  = std::env::var("MASTER_CLOUD_SUPABASE_URL")
-            .unwrap_or_else(|_| config.product_name.clone().unwrap_or_default());
-        let supabase_anon = std::env::var("MASTER_CLOUD_SUPABASE_ANON_KEY")
-            .unwrap_or_default();
+        let _config = app.config();
+        let supabase_url = std::env::var("MASTER_CLOUD_SUPABASE_URL").unwrap_or_default();
+        let supabase_anon = std::env::var("MASTER_CLOUD_SUPABASE_ANON_KEY").unwrap_or_default();
 
         let cred = CredentialStore::new("MasterCloud")?;
 
@@ -79,9 +93,17 @@ impl AuthManager {
     }
 
     pub fn start_oauth_url(&self, provider: &str) -> Result<String> {
+        let clean = provider.trim().to_ascii_lowercase();
+        if !matches!(clean.as_str(), "google" | "github" | "azure" | "apple") {
+            anyhow::bail!("Unsupported OAuth provider");
+        }
+        if !self.supabase_url.starts_with("https://") {
+            anyhow::bail!("MASTER_CLOUD_SUPABASE_URL is not configured with HTTPS");
+        }
         let url = format!(
             "{}/auth/v1/authorize?provider={}&redirect_to=mastercloud://auth/callback",
-            self.supabase_url, provider
+            self.supabase_url.trim_end_matches('/'),
+            clean
         );
         Ok(url)
     }

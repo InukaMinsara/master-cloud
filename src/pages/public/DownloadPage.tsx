@@ -21,11 +21,11 @@ function AppleIcon({ className = 'h-5 w-5' }: { className?: string }) {
 }
 
 // ── Windows Release Configuration ─────────────────────────────────────────────
-const WINDOWS_EXE_URL   = 'https://github.com/InukaMinsara/master-cloud/releases/download/v1.0.0/MasterCloudSetup.exe';
+const WINDOWS_EXE_URL   = '/releases/MasterCloudSetup.exe';
 const WINDOWS_MSI_URL   = '/releases/MasterCloudSetup-x64.msi';
-const WINDOWS_SHA256    = 'D9D3CF4981148F130F56CCBD7020590CC1E48E45A1B2BB2E47E74E2BE48A7CB5';
+const WINDOWS_SHA256    = '7F2ECC8CCD7CB8CF0EAA7395848162A54F5DAA920CE8B32A7CE12F10297D4200';
 const WINDOWS_VERSION   = '1.0.0';
-const WINDOWS_SIZE      = '153.2 MB';
+const WINDOWS_SIZE      = '244.07 MB';
 
 // ── Android Release Configuration ─────────────────────────────────────────────
 const ANDROID_APK_URL   = '/releases/MasterCloud-Android-v1.0.apk';
@@ -275,6 +275,9 @@ export function DownloadPage() {
                   {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
                   {copied ? 'Copied' : 'Copy'}
                 </button>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[10px] text-amber-700 dark:text-amber-300 leading-relaxed">
+                <b>Browser SmartScreen Note:</b> Until signed with an EV / Azure Trusted Signing certificate, Edge may show <i>&ldquo;isn&rsquo;t commonly downloaded&rdquo;</i>. Click <b>⋯ → Keep → Show more → Keep anyway</b> and verify the SHA-256 above.
               </div>
             </div>
           </div>
@@ -707,9 +710,11 @@ export function DownloadPage() {
             <AppleIcon className="h-5 w-5" />
             Apple iPhone (iOS)
           </Button>
-          <Button variant="outline" size="lg" className="h-14 px-6 gap-2" asChild>
-            <Link to="/cloud">Open Web App <ArrowRight className="h-4 w-4" /></Link>
-          </Button>
+          <Link to="/cloud">
+            <Button variant="outline" size="lg" className="h-14 px-6 gap-2">
+              Open Web App <ArrowRight className="h-4 w-4" />
+            </Button>
+          </Link>
         </div>
         <p className="text-xs text-muted-foreground">
           Free · 10 TB Storage · No Credit Card Required · Windows 10/11, Android &amp; iPhone Supported

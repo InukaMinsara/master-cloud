@@ -37,6 +37,8 @@ export function AudioStudioModal() {
   const audioDelay = useVideoPlayerStore((s) => s.audioDelay);
   const bassGain = useVideoPlayerStore((s) => s.bassGain);
   const trebleGain = useVideoPlayerStore((s) => s.trebleGain);
+  const volumeBooster = useVideoPlayerStore((s) => s.volumeBooster);
+  const isMono = useVideoPlayerStore((s) => s.isMono);
 
   const setEqBand = useVideoPlayerStore((s) => s.setEqBand);
   const setEqPreset = useVideoPlayerStore((s) => s.setEqPreset);
@@ -44,6 +46,8 @@ export function AudioStudioModal() {
   const setAudioDelay = useVideoPlayerStore((s) => s.setAudioDelay);
   const setBassGain = useVideoPlayerStore((s) => s.setBassGain);
   const setTrebleGain = useVideoPlayerStore((s) => s.setTrebleGain);
+  const setVolumeBooster = useVideoPlayerStore((s) => s.setVolumeBooster);
+  const setMonoMode = useVideoPlayerStore((s) => s.setMonoMode);
   const resetAudioStudio = useVideoPlayerStore((s) => s.resetAudioStudio);
   const setActivePanel = useVideoPlayerStore((s) => s.setActivePanel);
 
@@ -378,29 +382,75 @@ export function AudioStudioModal() {
               </div>
             </div>
 
-            {/* Audio Delay Control */}
+            {/* Audio Delay Control (Feature 33: -2000ms to +2000ms) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-white/70">A/V Sync Delay</span>
+                <span className="text-white/70">A/V Sync Delay (-2s to +2s)</span>
                 <span className="font-mono text-[11px] font-semibold text-cyan-300 bg-white/5 px-1.5 py-0.5 rounded border border-white/5">
-                  {audioDelayMs}ms
+                  {audioDelayMs > 0 ? `+${audioDelayMs}ms` : `${audioDelayMs}ms`}
                 </span>
               </div>
               <input
                 type="range"
-                min={0}
-                max={500}
-                step={10}
+                min={-2000}
+                max={2000}
+                step={25}
                 value={audioDelayMs}
                 onChange={(e) => setAudioDelay(Number(e.target.value) / 1000)}
                 className="w-full accent-cyan-400 cursor-pointer h-1.5"
               />
               <div className="flex items-center justify-between text-[10px] text-white/40 px-0.5">
-                <span>0ms (Default)</span>
-                <span>250ms</span>
-                <span>500ms</span>
+                <span>-2000ms</span>
+                <span>0ms (Sync)</span>
+                <span>+2000ms</span>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* 4. Studio Loudness Limiter & Channel Downmix (Features 32 & 43) */}
+        <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="space-y-1 w-full sm:w-1/2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-white/80">Loudness Booster (Limiter Protected)</span>
+              <span className="font-mono text-cyan-300 font-bold text-xs">
+                {Math.round(volumeBooster * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={1.0}
+              max={2.0}
+              step={0.05}
+              value={volumeBooster}
+              onChange={(e) => setVolumeBooster(Number(e.target.value))}
+              className="w-full accent-cyan-400 cursor-pointer h-1.5"
+            />
+            <div className="flex items-center justify-between text-[10px] text-white/40">
+              <span>100% (Standard)</span>
+              <span>150%</span>
+              <span className="text-purple-400 font-medium">200% Max Boost</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 w-full sm:w-auto justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-white/5">
+            <div className="text-right">
+              <p className="text-xs font-semibold text-white/80">Channel Mode</p>
+              <p className="text-[10px] text-white/40">Feature 32 Audio Downmix</p>
+            </div>
+            <button
+              onClick={() => {
+                setMonoMode(!isMono);
+                toast.info(!isMono ? 'Mono Downmix Enabled' : 'Stereo Audio Active');
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                isMono
+                  ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 shadow-sm'
+                  : 'bg-white/5 text-white/70 border-white/10 hover:bg-white/10'
+              }`}
+            >
+              {isMono ? 'Mono Downmix' : 'Stereo'}
+            </button>
           </div>
         </div>
       </div>

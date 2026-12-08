@@ -1,0 +1,352 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_root"
+    android:orientation="horizontal"
+    android:padding="8dp">
+
+    <!-- Left: Original MASTER CLOUD Video Surface, Night Glare Shield & Car Pro Controls -->
+    <LinearLayout
+        android:id="@+id/videoStageColumn"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="8dp"
+        android:layout_weight="1.32"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="#000000">
+
+            <androidx.media3.ui.PlayerView
+                android:id="@+id/exoPlayerView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                app:resize_mode="fit"
+                app:surface_type="surface_view"
+                app:use_artwork="false"
+                app:use_controller="true" />
+
+            <!-- Night-Drive Glare Shield / Dimmer (controlled by Quality Boost preset) -->
+            <View
+                android:id="@+id/viewNightDimmer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#000000"
+                android:alpha="0.0"
+                android:clickable="false" />
+
+            <TextView
+                android:id="@+id/txtVideoOverlayInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_margin="8dp"
+                android:background="#B3090D16"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
+                android:text="MASTER PLAYER PRO · 1024x600 Optimized"
+                android:textColor="@color/accent_cyan"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtVideoAbBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:layout_margin="8dp"
+                android:background="#CC1D4ED8"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
+                android:text="A-B LOOP"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- Bumpy-Road Touch Lock Shield -->
+            <FrameLayout
+                android:id="@+id/videoLockOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnVideoUnlockOverlay"
+                    style="@style/Widget.MasterCloud.CarButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="46dp"
+                    android:layout_gravity="top|end"
+                    android:layout_margin="10dp"
+                    android:text="Unlock Screen" />
+            </FrameLayout>
+        </FrameLayout>
+
+        <!-- Row 1: Quick Automotive Transport Controls -->
+        <HorizontalScrollView
+            android:id="@+id/videoTransportStrip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerPickFile"
+                    style="@style/Widget.MasterCloud.CarButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Open File"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerPrevVideo"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="|&lt;"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerRew10"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="-10s"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerFwd10"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="+10s"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerNextVideo"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="&gt;|"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerQualityBoost"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:text="Quality Boost: Std"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <!-- Row 2: Original MASTER CLOUD Pro Tools Strip -->
+        <HorizontalScrollView
+            android:id="@+id/videoToolsStrip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerAbLoop"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="A-B Loop"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerBookmark"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Bookmarks"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerAspect"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Aspect: Fit"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerQuality"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="600p Cap"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerDecoder"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="HW+SW"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerSpeed"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="1.0x"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerAudioTrack"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Audio"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerSubtitle"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Subs"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerStats"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Inspector"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerLock"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Lock"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerPip"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="PiP"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayerFullscreen"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:text="Full"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </HorizontalScrollView>
+    </LinearLayout>
+
+    <!-- Right: Video Browser (USB / Cloud Drive / History) -->
+    <LinearLayout
+        android:id="@+id/videoBrowserColumn"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@color/bg_surface"
+        android:orientation="vertical"
+        android:padding="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTabUsbVideos"
+                style="@style/Widget.MasterCloud.CarButton"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1.15"
+                android:maxLines="1"
+                android:paddingHorizontal="6dp"
+                android:text="USB / Local"
+                android:textSize="11sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTabCloudVideos"
+                style="@style/Widget.MasterCloud.CarButton.Outlined"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="0.9"
+                android:maxLines="1"
+                android:paddingHorizontal="6dp"
+                android:text="Drive"
+                android:textSize="11sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTabWatchHistory"
+                style="@style/Widget.MasterCloud.CarButton.Outlined"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="0.95"
+                android:maxLines="1"
+                android:paddingHorizontal="6dp"
+                android:text="History"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/txtVideoBrowserStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:text="Scanning USB &amp; device videos..."
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvVideoList"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+</LinearLayout>

@@ -19,6 +19,7 @@ import {
   Presentation,
   CheckSquare,
   Palette,
+  Globe,
   BookOpen,
   Trash2,
   PieChart,
@@ -28,6 +29,13 @@ import {
   Download,
   ArrowUpRight,
   Film,
+  Camera,
+  Compass,
+  PenTool,
+  ListTodo,
+  Calendar,
+  FilePenLine,
+  Disc3,
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { useFileStore } from '@/stores/fileStore';

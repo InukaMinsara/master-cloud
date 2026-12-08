@@ -37,13 +37,19 @@ app = FastAPI(
     description="Dedicated Headless Cloud GPU Engine for Master Cloud"
 )
 
-# Enable CORS for Master Cloud web client
+# Restrict CORS origins to trusted Master Cloud origins
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:3000",
+        "http://localhost:3000",
+        "https://mastercloud09.netlify.app",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 # Detect Hardware
@@ -146,10 +152,14 @@ class ImageGenRequest(BaseModel):
 
 @app.post("/api/v1/image")
 async def generate_image(req: ImageGenRequest):
+    import re
     try:
         import urllib.request
-        encoded_prompt = urllib.parse.quote(req.prompt)
-        url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width={req.width}&height={req.height}&model={req.model}&nologo=true"
+        safe_w = max(64, min(2048, int(req.width)))
+        safe_h = max(64, min(2048, int(req.height)))
+        safe_model = re.sub(r"[^a-zA-Z0-9._-]", "", req.model or "turbo")[:48] or "turbo"
+        encoded_prompt = urllib.parse.quote(req.prompt[:1000], safe="")
+        url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width={safe_w}&height={safe_h}&model={urllib.parse.quote(safe_model, safe='')}&nologo=true"
         req_obj = urllib.request.Request(url, headers={"User-Agent": "MasterCloud/2.0"})
         with urllib.request.urlopen(req_obj, timeout=20) as response:
             img_bytes = response.read()
@@ -157,10 +167,10 @@ async def generate_image(req: ImageGenRequest):
             return {
                 "success": True,
                 "image_data": f"data:image/jpeg;base64,{img_b64}",
-                "model_used": req.model
+                "model_used": safe_model
             }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Image generation failed: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=500, detail="Image generation failed")
 
 # ─── 3. HIGH-SPEED LLM CHAT ───
 class ChatRequest(BaseModel):

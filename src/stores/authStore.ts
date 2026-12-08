@@ -5,6 +5,31 @@ import { localDb } from '@/services/localDb';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { useFileStore } from './fileStore';
 
+async function syncDesktopMountSession(
+  user: ProfileRecord | null,
+  options: { silent?: boolean } = {}
+) {
+  if (typeof window === 'undefined') return;
+  const desktop = (window as any).masterCloudDesktop;
+  if (!desktop) return;
+  try {
+    if (!user || !user.email) {
+      if (desktop.logout) await desktop.logout();
+      return;
+    }
+    if (desktop.login) {
+      await desktop.login({
+        id: user.id,
+        email: user.email,
+        displayName: user.display_name || user.email.split('@')[0],
+        silent: options.silent ?? false,
+      });
+    }
+  } catch {
+    // Non-fatal if desktop bridge busy
+  }
+}
+
 interface AuthState {
   user: ProfileRecord | null;
   isLoading: boolean;
@@ -51,32 +76,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               identityMeta.picture ||
               null;
 
-            const role = (realEmail.toLowerCase().startsWith('admin@') || realEmail.toLowerCase() === 'immaster2024@gmail.com') ? 'admin' : 'user';
             const immediateUser: ProfileRecord = {
               id: session.user.id,
               email: realEmail,
               display_name: realName,
               avatar_url: realAvatar,
-              role,
+              role: (session.user.app_metadata?.role === 'admin' ? 'admin' : 'user'),
               created_at: session.user.created_at,
               updated_at: new Date().toISOString(),
             };
             localDb.setCurrentUser(immediateUser);
             api.syncActiveWebSession(immediateUser);
+            syncDesktopMountSession(immediateUser, { silent: true });
             try {
               Promise.resolve(supabase.from('profiles').upsert({
                 id: session.user.id,
                 email: realEmail,
                 display_name: immediateUser.display_name,
                 avatar_url: immediateUser.avatar_url,
-                role: immediateUser.role,
                 updated_at: new Date().toISOString(),
               }, { onConflict: 'id' })).then(() => {
                 Promise.resolve(supabase.from('storage_quotas').upsert({
                   user_id: session.user.id,
                   total_quota_bytes: 10995116277760,
                   used_storage_bytes: 0,
-                }, { onConflict: 'user_id' })).catch(() => {});
+                }, { onConflict: 'user_id', ignoreDuplicates: true })).catch(() => {});
               }).catch(() => {});
             } catch { /* ignore */ }
             set({ user: immediateUser, isAuthenticated: true, isLoading: false });
@@ -88,6 +112,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               useFileStore.getState().fetchItems().catch(() => {});
             }
           } else if (event === 'SIGNED_OUT') {
+            syncDesktopMountSession(null);
             set({ user: null, isAuthenticated: false, isLoading: false });
             useFileStore.getState().fetchItems().catch(() => {});
           }
@@ -125,32 +150,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               identityMeta.picture ||
               null;
 
-            const role = (realEmail.toLowerCase().startsWith('admin@') || realEmail.toLowerCase() === 'immaster2024@gmail.com') ? 'admin' : 'user';
             const immediateUser: ProfileRecord = {
               id: session.user.id,
               email: realEmail,
               display_name: realName,
               avatar_url: realAvatar,
-              role,
+              role: (session.user.app_metadata?.role === 'admin' ? 'admin' : 'user'),
               created_at: session.user.created_at,
               updated_at: new Date().toISOString(),
             };
             localDb.setCurrentUser(immediateUser);
             api.syncActiveWebSession(immediateUser);
+            syncDesktopMountSession(immediateUser, { silent: true });
             try {
               Promise.resolve(supabase.from('profiles').upsert({
                 id: session.user.id,
                 email: realEmail,
                 display_name: immediateUser.display_name,
                 avatar_url: immediateUser.avatar_url,
-                role: immediateUser.role,
                 updated_at: new Date().toISOString(),
               }, { onConflict: 'id' })).then(() => {
                 Promise.resolve(supabase.from('storage_quotas').upsert({
                   user_id: session.user.id,
                   total_quota_bytes: 10995116277760,
                   used_storage_bytes: 0,
-                }, { onConflict: 'user_id' })).catch(() => {});
+                }, { onConflict: 'user_id', ignoreDuplicates: true })).catch(() => {});
               }).catch(() => {});
             } catch { /* ignore */ }
             set({ user: immediateUser, isAuthenticated: true, isLoading: false });
@@ -165,12 +189,33 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
       }
 
-      const user = await api.getCurrentUser();
+      let user = await api.getCurrentUser();
+      if (!user && typeof window !== 'undefined' && (window as any).masterCloudDesktop?.getStatus) {
+        try {
+          const desk = await (window as any).masterCloudDesktop.getStatus();
+          const s = desk?.session;
+          if (s && s.email) {
+            user = {
+              id: `desktop-${s.email.replace(/[^a-z0-9]/gi, '_')}`,
+              email: s.email,
+              display_name: s.displayName || s.email.split('@')[0],
+              avatar_url: null,
+              role: s.role === 'admin' ? 'admin' : 'user',
+              created_at: s.loggedInAt || new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            };
+            localDb.setCurrentUser(user);
+          }
+        } catch { /* ignore */ }
+      }
       set({
         user,
         isAuthenticated: Boolean(user && user.email),
         isLoading: false,
       });
+      if (user && user.email) {
+        syncDesktopMountSession(user, { silent: true });
+      }
       useFileStore.getState().fetchItems().catch(() => {});
     } catch (err) {
       console.error('Auth init error:', err);
@@ -187,6 +232,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (res.redirected) {
         return { success: true, redirected: true };
       }
+      await syncDesktopMountSession(res.user ?? null, { silent: false });
       set({ user: res.user, isAuthenticated: true });
       useFileStore.getState().fetchItems().catch(() => {});
       return { success: true, redirected: false, user: res.user };
@@ -201,6 +247,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (res.error) {
         return { success: false, error: res.error };
       }
+      await syncDesktopMountSession(res.user ?? null, { silent: false });
       set({ user: res.user, isAuthenticated: true });
       useFileStore.getState().fetchItems().catch(() => {});
       return { success: true, user: res.user };
@@ -218,6 +265,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (res.redirected) {
         return { success: true, redirected: true };
       }
+      await syncDesktopMountSession(res.user ?? null, { silent: false });
       set({ user: res.user, isAuthenticated: true });
       useFileStore.getState().fetchItems().catch(() => {});
       return { success: true, redirected: false };
@@ -232,6 +280,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (res.error) {
         return { success: false, error: res.error };
       }
+      await syncDesktopMountSession(res.user ?? null, { silent: false });
       set({ user: res.user, isAuthenticated: true });
       useFileStore.getState().fetchItems().catch(() => {});
       return { success: true, user: res.user };
@@ -241,6 +290,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    await syncDesktopMountSession(null);
     await api.logout();
     set({ user: null, isAuthenticated: false });
     useFileStore.getState().fetchItems().catch(() => {});

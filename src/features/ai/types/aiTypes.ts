@@ -11,6 +11,7 @@ export type AiRole = 'user' | 'assistant' | 'system';
 
 export type AiProviderId =
   | 'groq'
+  | 'gemini'
   | 'xkiro'
   | 'pollinations'
   | 'experiential'
@@ -179,12 +180,21 @@ export interface AiMessage {
   timestamp: number;
   providerUsed?: AiProviderId;
   modelUsed?: string;
+  profileUsed?: 'fast' | 'coder' | 'extreme' | null;
   metrics?: AiTokenMetrics;
   attachments?: AiAttachment[];
   imageDetails?: AiImageDetails;
   webSearchResults?: WebSearchResult[];
   isGeneratingImage?: boolean;
   isError?: boolean;
+  teamResponses?: Array<{
+    modelId: string;
+    modelName: string;
+    content: string;
+    latencyMs?: number;
+    error?: string;
+  }>;
+  synthesizedContent?: string;
 }
 
 export interface AiConversation {

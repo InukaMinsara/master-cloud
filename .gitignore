@@ -115,6 +115,18 @@ scripts/generated-keys.txt
 # Desktop client artifacts
 desktop/node_modules/
 desktop/src-tauri/target/
+
+# Local secret material (never commit private keys or service credentials)
+*.key
+*.pem
+*.p12
+*.pfx
+*.secret
+*.secrets
+secrets/
+credentials/
+service-account*.json
+firebase-adminsdk-*.json
 desktop/dist/
 dist-desktop/
 scripts/bin/
@@ -175,3 +187,13 @@ public/test_media/*.webm
 # Legacy Master AI v1 Backup
 _backup_master_ai_v1/
 
+
+# Security hardening: backups, local env overrides, manifests & generated secrets
+backups/
+backups_master_ram_pre_redesign/
+.env.local
+.env.*
+!.env.example
+scripts/cloud-manifest.safe-backup.json
+scripts/generated-keys.txt
+desktop/src-tauri/target/

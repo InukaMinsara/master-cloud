@@ -66,7 +66,6 @@ export function FeaturesCatalogPage() {
     { id: 'cloud', label: 'Cloud Storage & Quota' },
     { id: 'media', label: 'Media Stream & Downloads' },
     { id: 'ai', label: 'Master AI Intelligence' },
-    { id: 'canvas', label: 'Master Canvas Suite' },
     { id: 'sharing', label: 'Sharing & Inflow' },
     { id: 'security', label: 'Security & Zero-Trust' },
   ];
@@ -274,43 +273,6 @@ export function FeaturesCatalogPage() {
       desc: 'Master AI automatically categorizes uploaded documents and media by topic, industry, and file type for zero-effort organization.',
       icon: Sparkles,
       badge: 'AI Tagging',
-    },
-
-    // ── 5. MASTER CANVAS PRODUCTIVITY SUITE ───────────────────────────────────
-    {
-      category: 'canvas',
-      title: 'Master Docs Rich Document Editor',
-      desc: 'Full-featured collaborative word processor with rich typography, headings, tables, blockquotes, and automatic cloud saving.',
-      icon: FileText,
-      badge: 'Office Suite',
-    },
-    {
-      category: 'canvas',
-      title: 'Master Sheets Formula Spreadsheet',
-      desc: 'High-speed tabular computation engine with formulas (SUM, AVG, IF), cell styling, mathematical calculations, and CSV export.',
-      icon: Grid,
-      badge: 'Office Suite',
-    },
-    {
-      category: 'canvas',
-      title: 'Master Slides Presentation Deck Builder',
-      desc: 'Craft professional presentations with slide layouts, rich text, vector shapes, animations, and full-screen presentation mode.',
-      icon: Sparkles,
-      badge: 'Office Suite',
-    },
-    {
-      category: 'canvas',
-      title: 'Master Draw Infinite Vector Canvas',
-      desc: 'Infinite architectural whiteboard for system flowcharts, software architecture diagrams, mind maps, and wireframing.',
-      icon: Palette,
-      badge: 'Whiteboard',
-    },
-    {
-      category: 'canvas',
-      title: 'Master Code In-Browser IDE',
-      desc: 'Developer code editor with syntax highlighting for 30+ languages (JS, TS, Python, HTML, CSS, Rust, Go), line numbers, and dark theme.',
-      icon: Code,
-      badge: 'Developer IDE',
     },
 
     // ── 6. SHARING, COLLABORATION & INFLOW ────────────────────────────────────

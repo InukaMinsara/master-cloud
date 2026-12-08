@@ -179,3 +179,72 @@ export interface DeviceRecord {
   is_revoked: boolean;
   created_at: string;
 }
+
+export type ComputeWorkerKind = 'desktop_daemon' | 'colab_kaggle' | 'browser_webgpu' | 'ollama_host';
+export type ComputeSwarmJobType = 'python_exec' | 'webgpu_shader' | 'llm_prompt' | 'ffmpeg_probe';
+export type ComputeRequiredCapability = 'any' | 'python' | 'cuda' | 'webgpu' | 'ollama';
+export type ComputeSwarmJobStatus = 'queued' | 'claimed' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface ComputeCreditAccountRecord {
+  user_id: string;
+  balance_credits: number;
+  lifetime_earned: number;
+  lifetime_spent: number;
+  jobs_completed_as_worker: number;
+  jobs_submitted: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ComputeCreditLedgerRecord {
+  id: string;
+  user_id: string;
+  job_id: string | null;
+  entry_type: 'starter_grant' | 'job_escrow' | 'job_refund' | 'worker_reward';
+  delta_credits: number;
+  balance_after: number;
+  description: string;
+  created_at: string;
+}
+
+export interface ComputeSwarmWorkerRecord {
+  id: string;
+  owner_id: string;
+  owner_label: string;
+  node_name: string;
+  worker_kind: ComputeWorkerKind;
+  gpu_name: string;
+  vram_total_mb: number;
+  vram_free_mb: number;
+  supports_python: boolean;
+  supports_cuda: boolean;
+  supports_webgpu: boolean;
+  supports_ollama: boolean;
+  measured_gflops: number;
+  status: 'online' | 'busy' | 'offline';
+  jobs_completed: number;
+  last_heartbeat_at: string;
+  created_at: string;
+}
+
+export interface ComputeSwarmJobRecord {
+  id: string;
+  requester_id: string;
+  worker_id: string | null;
+  worker_owner_id: string | null;
+  job_type: ComputeSwarmJobType;
+  title: string;
+  payload: Record<string, any>;
+  required_capability: ComputeRequiredCapability;
+  max_credits: number;
+  settled_credits: number;
+  status: ComputeSwarmJobStatus;
+  result_stdout: string | null;
+  result_stderr: string | null;
+  hardware_used: string | null;
+  elapsed_ms: number | null;
+  error_message: string | null;
+  claimed_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}

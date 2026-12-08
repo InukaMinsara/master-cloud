@@ -41,12 +41,17 @@ import {
   Loader2,
   BookTemplate,
   Sparkles,
+  Zap,
+  Code2,
+  Layers,
+  Users,
 } from 'lucide-react';
 import { useAiChatStore } from '../stores/aiChatStore';
 import { appSettingsService } from '@/services/appSettingsService';
 import { AiAttachment, UnifiedChatModel } from '../types/aiTypes';
 import { FileAnalysisEngine } from '../services/fileAnalysisEngine';
 import { ModelCapabilityService } from '../services/modelCapabilityService';
+import { VirtualProfileService, VIRTUAL_PROFILES } from '../services/virtualProfiles';
 import { ModelFamilyLogo } from './ModelFamilyLogo';
 import { toast } from 'sonner';
 
@@ -56,7 +61,7 @@ interface ComposerProps {
   onOpenTemplates?: () => void;
 }
 
-const CATEGORIES = ['All', 'Fast', 'Reasoning', 'Coding', 'General', 'Vision'] as const;
+const CATEGORIES = ['All', 'Profiles', 'GPT', 'Claude', 'Gemini', 'Groq', 'Coding', 'Reasoning', 'Vision'] as const;
 
 export function MasterAi2Composer({ onSendMessage, onStopGenerating, onOpenTemplates }: ComposerProps) {
   const [inputText, setInputText] = useState(() => appSettingsService.getDraft('master_ai_composer'));
@@ -79,6 +84,11 @@ export function MasterAi2Composer({ onSendMessage, onStopGenerating, onOpenTempl
   const isStreaming = useAiChatStore((s) => s.isStreaming);
   const selectedModelId = useAiChatStore((s) => s.selectedModelId);
   const setSelectedModelId = useAiChatStore((s) => s.setSelectedModelId);
+  const profileSubModel = useAiChatStore((s) => s.profileSubModel);
+  const setProfileSubModel = useAiChatStore((s) => s.setProfileSubModel);
+  const isCodingTeamMode = useAiChatStore((s) => s.isCodingTeamMode);
+  const setCodingTeamMode = useAiChatStore((s) => s.setCodingTeamMode);
+  const selectedCodingTeamModels = useAiChatStore((s) => s.selectedCodingTeamModels);
   const unifiedModels = useAiChatStore((s) => s.unifiedModels);
   const fetchUnifiedModels = useAiChatStore((s) => s.fetchUnifiedModels);
   const isWebSearchEnabled = useAiChatStore((s) => s.isWebSearchEnabled);
@@ -107,12 +117,30 @@ export function MasterAi2Composer({ onSendMessage, onStopGenerating, onOpenTempl
     }
   }, [fetchUnifiedModels]);
 
-  // Active Model Clean Display Name
+  // Active Model Clean Display Name with Virtual Profile support
   const matchedModel = unifiedModels.find((m) => m.id === selectedModelId);
-  const activeModelDisplayName =
-    selectedModelId === 'auto'
-      ? 'Auto (Smart Model)'
-      : matchedModel?.name || (selectedModelId.split('/').pop()?.replace(/[-_]/g, ' ') || 'Master AI');
+  let activeModelDisplayName = 'Master AI';
+  if (selectedModelId === 'profile:fast') {
+    const sub = profileSubModel.fast ? unifiedModels.find((m) => m.id === profileSubModel.fast)?.name : 'Auto Speed';
+    activeModelDisplayName = `Master Fast · ${sub}`;
+  } else if (selectedModelId === 'profile:coder') {
+    const sub = isCodingTeamMode
+      ? `Coding Team (${selectedCodingTeamModels.length} Models)`
+      : profileSubModel.coder
+        ? unifiedModels.find((m) => m.id === profileSubModel.coder)?.name
+        : 'Auto Code';
+    activeModelDisplayName = `Master Coder · ${sub}`;
+  } else if (selectedModelId === 'profile:extreme') {
+    const sub = profileSubModel.extreme
+      ? unifiedModels.find((m) => m.id === profileSubModel.extreme)?.name
+      : 'Omni Central Brain';
+    activeModelDisplayName = `Master Extreme · ${sub}`;
+  } else if (selectedModelId === 'auto') {
+    activeModelDisplayName = 'Auto (Smart Model)';
+  } else {
+    activeModelDisplayName =
+      matchedModel?.name || (selectedModelId.split('/').pop()?.replace(/[-_]/g, ' ') || 'Master AI');
+  }
   const activeCapabilities =
     matchedModel?.capabilities || ModelCapabilityService.getModelCapabilities(selectedModelId, matchedModel?.category);
 
@@ -262,10 +290,24 @@ export function MasterAi2Composer({ onSendMessage, onStopGenerating, onOpenTempl
   const filteredModels = unifiedModels.filter((m) => {
     const matchesSearch =
       m.name.toLowerCase().includes(modelSearch.toLowerCase()) ||
-      m.description.toLowerCase().includes(modelSearch.toLowerCase());
+      m.description.toLowerCase().includes(modelSearch.toLowerCase()) ||
+      m.id.toLowerCase().includes(modelSearch.toLowerCase());
 
     if (!matchesSearch) return false;
     if (selectedCategory === 'All') return true;
+    if (selectedCategory === 'Profiles') return false; // Handled separately in dedicated section
+    if (selectedCategory === 'GPT') {
+      return m.id.toLowerCase().includes('gpt') || (m.provider as string) === 'openai';
+    }
+    if (selectedCategory === 'Claude') {
+      return m.id.toLowerCase().includes('claude') || (m.provider as string) === 'anthropic' || (m.provider as string) === 'abhibots';
+    }
+    if (selectedCategory === 'Gemini') {
+      return m.id.toLowerCase().includes('gemini') || m.id.toLowerCase().includes('gemma') || m.provider === 'gemini';
+    }
+    if (selectedCategory === 'Groq') {
+      return m.provider === 'groq';
+    }
     if (selectedCategory === 'Vision') {
       const c = m.capabilities || ModelCapabilityService.getModelCapabilities(m.id, m.category);
       return c.hasVision;
@@ -492,6 +534,30 @@ export function MasterAi2Composer({ onSendMessage, onStopGenerating, onOpenTempl
               <span className="hidden sm:inline font-sans">Search</span>
             </button>
 
+            {/* Optional Coding Team Mode Toggle (Shown when Master Coder profile is active) */}
+            {selectedModelId === 'profile:coder' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCodingTeamMode(!isCodingTeamMode);
+                  toast.info(
+                    !isCodingTeamMode
+                      ? 'Coding Team Enabled: Prompts will evaluate across Claude, Gemini, and GPT'
+                      : 'Coding Team Disabled: Single model mode active'
+                  );
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-mono border transition-all cursor-pointer ${
+                  isCodingTeamMode
+                    ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300 font-bold shadow-sm'
+                    : 'bg-white/[0.04] hover:bg-white/[0.08] text-zinc-400 border-white/[0.08]'
+                }`}
+                title="When enabled, runs code tasks on Claude, Gemini, and GPT in parallel"
+              >
+                <Users className={`w-3.5 h-3.5 ${isCodingTeamMode ? 'text-cyan-400 animate-pulse' : 'text-zinc-500'}`} />
+                <span className="hidden sm:inline">Coding Team {isCodingTeamMode ? 'ON' : 'OFF'}</span>
+              </button>
+            )}
+
             {/* Model Selector Dropdown Trigger with Model Name & Model-Family Logo */}
             <div className="relative" ref={modelDropdownRef}>
               <button
@@ -500,7 +566,7 @@ export function MasterAi2Composer({ onSendMessage, onStopGenerating, onOpenTempl
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.08] text-xs font-mono text-zinc-300 border border-white/[0.08] transition-colors cursor-pointer"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span className="truncate max-w-[130px] font-medium text-white">
+                <span className="truncate max-w-[210px] font-medium text-white">
                   {activeModelDisplayName}
                 </span>
                 {/* Official Model-Family Logo immediately AFTER model name */}
@@ -518,7 +584,7 @@ export function MasterAi2Composer({ onSendMessage, onStopGenerating, onOpenTempl
 
               {/* Unified Model Dropdown Menu with Capabilities & Model-Family Logos */}
               {isModelDropdownOpen && (
-                <div className="absolute bottom-full mb-2 left-0 w-84 sm:w-[420px] rounded-2xl bg-zinc-950/95 backdrop-blur-2xl border border-white/[0.1] shadow-2xl p-2.5 z-50 animate-in fade-in zoom-in-95 duration-150 space-y-2">
+                <div className="absolute bottom-full mb-2 left-0 w-84 sm:w-[440px] rounded-2xl bg-zinc-950/95 backdrop-blur-2xl border border-white/[0.1] shadow-2xl p-2.5 z-50 animate-in fade-in zoom-in-95 duration-150 space-y-2">
                   {/* Search and Refresh Bar */}
                   <div className="flex items-center gap-1.5">
                     <div className="relative flex-1">
@@ -562,7 +628,132 @@ export function MasterAi2Composer({ onSendMessage, onStopGenerating, onOpenTempl
                   </div>
 
                   {/* Unified Models List */}
-                  <div className="max-h-64 overflow-y-auto space-y-1 pr-1 scrollbar-thin scrollbar-thumb-zinc-800">
+                  <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1 scrollbar-thin scrollbar-thumb-zinc-800">
+                    {/* ─── 3 VIRTUAL MODEL PROFILES (Requirements 2 & 3) ─── */}
+                    {(selectedCategory === 'All' || selectedCategory === 'Profiles') && !modelSearch && (
+                      <div className="space-y-1.5 pb-2 mb-2 border-b border-white/[0.08]">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400/90 font-bold px-1 flex items-center gap-1">
+                          <Sparkles className="w-3 h-3" />
+                          <span>Virtual AI Profiles</span>
+                        </div>
+
+                        {/* 1. MASTER FAST */}
+                        <div
+                          className={`w-full text-left p-2.5 rounded-xl transition-all cursor-pointer border ${
+                            selectedModelId === 'profile:fast'
+                              ? 'bg-amber-500/15 border-amber-500/40 text-white shadow-sm'
+                              : 'bg-white/[0.02] hover:bg-white/[0.05] border-white/[0.06] text-zinc-300'
+                          }`}
+                          onClick={() => {
+                            setSelectedModelId('profile:fast');
+                            setIsModelDropdownOpen(false);
+                            toast.info('Active Profile: Master Fast (Groq LPU Engine)');
+                          }}
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/30 shrink-0">
+                                <Zap className="w-4 h-4 fill-amber-400/30" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs flex items-center gap-1.5">
+                                  <span>Master Fast</span>
+                                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                    Groq LPU
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-zinc-400 mt-0.5 line-clamp-1">
+                                  Ultra-low latency streaming inference across Groq chat models
+                                </div>
+                              </div>
+                            </div>
+                            {selectedModelId === 'profile:fast' && (
+                              <Check className="w-4 h-4 text-amber-400 shrink-0" />
+                            )}
+                          </div>
+                        </div>
+
+                        {/* 2. MASTER CODER */}
+                        <div
+                          className={`w-full text-left p-2.5 rounded-xl transition-all cursor-pointer border ${
+                            selectedModelId === 'profile:coder'
+                              ? 'bg-cyan-500/15 border-cyan-500/40 text-white shadow-sm'
+                              : 'bg-white/[0.02] hover:bg-white/[0.05] border-white/[0.06] text-zinc-300'
+                          }`}
+                          onClick={() => {
+                            setSelectedModelId('profile:coder');
+                            setIsModelDropdownOpen(false);
+                            toast.info('Active Profile: Master Coder (Claude + Gemini + GPT)');
+                          }}
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="p-1.5 rounded-lg bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 shrink-0">
+                                <Code2 className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs flex items-center gap-1.5">
+                                  <span>Master Coder</span>
+                                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                                    Claude + Gemini + GPT
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-zinc-400 mt-0.5 line-clamp-1">
+                                  Specialized coding intelligence with optional Coding Team mode
+                                </div>
+                              </div>
+                            </div>
+                            {selectedModelId === 'profile:coder' && (
+                              <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                            )}
+                          </div>
+                        </div>
+
+                        {/* 3. MASTER EXTREME */}
+                        <div
+                          className={`w-full text-left p-2.5 rounded-xl transition-all cursor-pointer border ${
+                            selectedModelId === 'profile:extreme'
+                              ? 'bg-purple-500/15 border-purple-500/40 text-white shadow-sm'
+                              : 'bg-white/[0.02] hover:bg-white/[0.05] border-white/[0.06] text-zinc-300'
+                          }`}
+                          onClick={() => {
+                            setSelectedModelId('profile:extreme');
+                            setIsModelDropdownOpen(false);
+                            toast.info('Active Profile: Master Extreme (All-Provider Omni)');
+                          }}
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="p-1.5 rounded-lg bg-purple-500/20 text-purple-400 border border-purple-500/30 shrink-0">
+                                <Layers className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs flex items-center gap-1.5">
+                                  <span>Master Extreme</span>
+                                  <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                    All-Provider Omni
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-zinc-400 mt-0.5 line-clamp-1">
+                                  Central brain across all connected pools + Master Cloud tools
+                                </div>
+                              </div>
+                            </div>
+                            {selectedModelId === 'profile:extreme' && (
+                              <Check className="w-4 h-4 text-purple-400 shrink-0" />
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Section Header for Individual Models */}
+                    {selectedCategory !== 'Profiles' && (
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 px-1 py-1">
+                        Individual Chat Models ({filteredModels.length})
+                      </div>
+                    )}
+
                     {/* Auto (Smart Selection) Adaptive Model */}
                     {(selectedCategory === 'All' || selectedCategory === 'General') && !modelSearch && (
                       <div

@@ -1,4 +1,4 @@
-name: Master Cloud Zero-Leak Security Guard
+name: Master Cloud Zero-Leak & Security CI
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   secret-audit:
-    name: Audit Secrets & Credential Leak Prevention
+    name: Security Guard, SBOM, Dependency Scan & Resilience Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -18,7 +18,20 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+          cache: 'npm'
 
-      - name: Run Master Cloud Security Shield
-        run: node scripts/security-shield.mjs --all
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Master Cloud Security Shield & Generate SBOM
+        run: node scripts/security-shield.mjs --all --sbom
+
+      - name: Dependency Vulnerability Scan
+        run: npm audit --audit-level=critical
+
+      - name: TypeScript Strict Check
+        run: npx tsc --noEmit
+
+      - name: Run Security Regression & Attack Resilience Tests
+        run: npm test && node tests/security/attackResilienceSuite.mjs

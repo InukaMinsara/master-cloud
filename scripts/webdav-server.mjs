@@ -28,8 +28,14 @@ import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
 import { spawn, spawnSync } from 'child_process';
-import { Worker } from 'worker_threads';
 import { fileURLToPath } from 'url';
+import { masterNetworkShield, masterApiShield, masterStorageShield } from '../server/security/index.mjs';
+import {
+  uploadChunkToTelegramPool,
+  downloadFromTelegramPool,
+  relayMultipartToTelegramPool,
+  getTelegramPoolSummary,
+} from '../server/telegramPool.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,7 +46,7 @@ const TEN_TB_BYTES = 10 * 1024 * 1024 * 1024 * 1024; // 10,995,116,277,760
 const USER_DATA_DIR = path.join(os.homedir(), '.mastercloud');
 try { fs.mkdirSync(USER_DATA_DIR, { recursive: true }); } catch { /* ignore */ }
 
-const CHUNK_LIMIT_BYTES = 180 * 1024 * 1024; // 180 MB per cloud chunk
+const CHUNK_LIMIT_BYTES = 18 * 1024 * 1024; // 18 MB chunks (safe under 20 MB Telegram Bot getFile limit)
 
 const args = process.argv.slice(2).reduce((acc, arg) => {
   const eqIdx = arg.indexOf('=');
@@ -189,7 +195,63 @@ function deleteManifestFile(relPath) {
   totalUsedBytes = Math.max(0, totalUsedBytes - (Number(f.size) || 0));
   delete manifest.files[relPath];
   fileCaseMap.delete(relPath.toLowerCase());
-  folderChildren.get(getParentRel(relPath))?.delete(f.name);
+  fileChildren.get(getParentRel(relPath))?.delete(f.name);
+}
+
+function recordPendingSupabaseDelete(kind, id) {
+  if (!id) return;
+  const key = kind === 'folder' ? 'deletedSupabaseFolderIds' : 'deletedSupabaseFileIds';
+  if (!Array.isArray(manifest[key])) manifest[key] = [];
+  if (!manifest[key].includes(id)) {
+    manifest[key].push(id);
+  }
+}
+
+function deleteManifestTree(targetRel, recordRemoteDelete = false) {
+  const clean = (targetRel || '').replace(/^[/\\]+|[/\\]+$/g, '').replace(/\\/g, '/');
+  if (!clean) return false;
+  let removed = false;
+  const lowerPrefix = clean.toLowerCase() + '/';
+
+  const exactFile = findManifestFile(clean);
+  if (exactFile) {
+    if (recordRemoteDelete && exactFile.file?.supabaseId) {
+      recordPendingSupabaseDelete('file', exactFile.file.supabaseId);
+    }
+    deleteManifestFile(exactFile.key);
+    inMemoryStagingBuffers.delete(exactFile.key);
+    removed = true;
+  }
+
+  const exactFolder = findManifestFolder(clean);
+  if (exactFolder) {
+    if (recordRemoteDelete && exactFolder.folder?.supabaseId) {
+      recordPendingSupabaseDelete('folder', exactFolder.folder.supabaseId);
+    }
+    deleteManifestFolder(exactFolder.key);
+    removed = true;
+  }
+
+  for (const key of Object.keys(manifest.files || {})) {
+    if (key.toLowerCase().startsWith(lowerPrefix)) {
+      if (recordRemoteDelete && manifest.files[key]?.supabaseId) {
+        recordPendingSupabaseDelete('file', manifest.files[key].supabaseId);
+      }
+      deleteManifestFile(key);
+      inMemoryStagingBuffers.delete(key);
+      removed = true;
+    }
+  }
+  for (const key of Object.keys(manifest.folders || {})) {
+    if (key.toLowerCase().startsWith(lowerPrefix)) {
+      if (recordRemoteDelete && manifest.folders[key]?.supabaseId) {
+        recordPendingSupabaseDelete('folder', manifest.folders[key].supabaseId);
+      }
+      deleteManifestFolder(key);
+      removed = true;
+    }
+  }
+  return removed;
 }
 
 function findManifestFolder(relPath) {
@@ -365,7 +427,7 @@ function pumpDiskFlushQueue() {
     const buf = inMemoryStagingBuffers.get(relPath);
     if (!buf) continue;
     activeDiskFlushes++;
-    const localPath = path.join(STORAGE_DIR, relPath);
+    const { fullPath: localPath } = masterApiShield.resolveContainedPath(STORAGE_DIR, relPath, { allowRoot: false });
     const parentDir = path.dirname(localPath);
     fs.promises.mkdir(parentDir, { recursive: true })
       .then(() => fs.promises.writeFile(localPath, buf))
@@ -435,7 +497,20 @@ function unmountDrive() {
   try { spawnSync('subst', ['M:', '/D'], { stdio: 'ignore' }); } catch {}
   spawnSync('subst', [`${DRIVE_LETTER}:`, '/D'], { stdio: 'ignore' });
   spawnSync('net', ['use', `${DRIVE_LETTER}:`, '/delete', '/y'], { stdio: 'ignore' });
-  spawnSync('taskkill', ['/IM', 'rclone.exe', '/F'], { stdio: 'ignore' });
+  try {
+    const r = spawnSync('cmd', ['/c', 'netstat -ano -p tcp'], { encoding: 'utf8' });
+    const pids = new Set();
+    for (const rawLine of (r.stdout || '').split(/\r?\n/)) {
+      const parts = rawLine.trim().split(/\s+/);
+      if (parts.length >= 5 && parts[0] === 'TCP' && parts[3] === 'LISTENING' && parts[1].endsWith(':5572')) {
+        const pid = Number(parts[4]);
+        if (Number.isInteger(pid) && pid > 0) pids.add(String(pid));
+      }
+    }
+    for (const pid of pids) {
+      spawnSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' });
+    }
+  } catch {}
 }
 
 // ── Instant O(1) Folder/File Ingest CLI Mode (`--ingest=<path>`) ─────────────
@@ -530,75 +605,21 @@ if (!args.ingest) {
   saveManifestDebounced();
 }
 
-// ── Background Worker Thread for Zero-Blocking Online Cloud Uploads ──────────
-const CLOUD_WORKER_CODE = `
-const { parentPort } = require('worker_threads');
-parentPort.on('message', async ({ id, buffer }) => {
-  try {
-    const fd = new FormData();
-    fd.append('reqtype', 'fileupload');
-    fd.append('fileToUpload', new Blob([buffer]), 'chunk.bin');
-    const res = await fetch('https://catbox.moe/user/api.php', {
-      method: 'POST',
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-      body: fd,
-    });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const text = (await res.text()).trim();
-    if (!text.startsWith('https://files.catbox.moe/')) {
-      throw new Error('Invalid cloud response: ' + text);
-    }
-    parentPort.postMessage({ id, url: text });
-  } catch (err) {
-    parentPort.postMessage({ id, error: err.message || String(err) });
+// Strictly Owner Telegram Bot upload (<= 18 MB chunks fit cleanly inside Telegram Bot API)
+async function uploadBufferToOnlineCloud(buffer, fileName = 'chunk.bin', chunkIndex = null) {
+  const roots = [PROJECT_ROOT, __dirname, process.cwd()];
+  const tg = await uploadChunkToTelegramPool(buffer, fileName, chunkIndex, roots);
+  if (!tg?.fileId) {
+    throw new Error('Telegram upload did not return file_id');
   }
-});
-`;
-
-let cloudWorker = null;
-let workerReqId = 0;
-const workerCallbacks = new Map();
-
-function getCloudWorker() {
-  if (!cloudWorker) {
-    cloudWorker = new Worker(CLOUD_WORKER_CODE, { eval: true });
-    cloudWorker.on('message', ({ id, url, error }) => {
-      const cb = workerCallbacks.get(id);
-      if (cb) {
-        workerCallbacks.delete(id);
-        if (error) cb.reject(new Error(error));
-        else cb.resolve(url);
-      }
-    });
-    cloudWorker.on('error', () => {
-      cloudWorker = null;
-    });
-    cloudWorker.on('exit', () => {
-      cloudWorker = null;
-    });
-    cloudWorker.unref();
-  }
-  return cloudWorker;
-}
-
-function uploadBufferToOnlineCloud(buffer) {
-  return new Promise((resolve, reject) => {
-    try {
-      const worker = getCloudWorker();
-      const id = ++workerReqId;
-      workerCallbacks.set(id, { resolve, reject });
-      worker.postMessage({ id, buffer });
-    } catch (e) {
-      reject(e);
-    }
-  });
+  return `tgchunk://${tg.botIndex ?? 0}/${tg.fileId}`;
 }
 
 // Packs up to 1,000 small files in RAM into a SINGLE Cloud Pack upload (Zero Disk I/O!)
 async function offloadRamBatchPackToCloud() {
   const batch = [];
   let totalPackBytes = 0;
-  const MAX_PACK_BYTES = 45 * 1024 * 1024; // 45 MB per pack
+  const MAX_PACK_BYTES = 16 * 1024 * 1024; // 16 MB per pack (safe for Telegram 20 MB getFile limit)
 
   for (const [relPath, buf] of inMemoryStagingBuffers.entries()) {
     if (Date.now() - lastWriteActivityMs < 4000) return false;
@@ -642,7 +663,7 @@ async function offloadDiskBatchPackToCloud(smallItems) {
   const batch = [];
   const buffers = [];
   let totalPackBytes = 0;
-  const MAX_PACK_BYTES = 40 * 1024 * 1024;
+  const MAX_PACK_BYTES = 16 * 1024 * 1024;
 
   for (const item of smallItems) {
     if (Date.now() - lastWriteActivityMs < 4000) break;
@@ -946,6 +967,33 @@ function streamCloudUrlsToResponse(cloudUrls, res, rangeHeader = null) {
       packLimit = isNaN(pEnd) ? Infinity : pEnd;
     }
 
+    if (cleanUrl.startsWith('tgchunk://')) {
+      const tail = cleanUrl.slice('tgchunk://'.length);
+      const slash = tail.indexOf('/');
+      const botIndex = slash > 0 ? Number.parseInt(tail.slice(0, slash), 10) : null;
+      const fileId = slash > 0 ? tail.slice(slash + 1) : tail;
+      downloadFromTelegramPool(fileId, Number.isInteger(botIndex) ? botIndex : null, [PROJECT_ROOT, __dirname, process.cwd()])
+        .then(({ buffer }) => {
+          if (isClosed) return;
+          let sliceStart = packOffset;
+          let sliceEnd = packLimit !== Infinity ? Math.min(buffer.length - 1, packLimit) : buffer.length - 1;
+          if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+            const parts = rangeHeader.slice(6).split('-');
+            const rStart = parseInt(parts[0], 10) || 0;
+            const rEnd = parts[1] ? parseInt(parts[1], 10) : Infinity;
+            sliceStart = packOffset + rStart;
+            if (rEnd !== Infinity) sliceEnd = Math.min(sliceEnd, packOffset + rEnd);
+          }
+          const view = sliceStart > 0 || sliceEnd < buffer.length - 1
+            ? buffer.subarray(sliceStart, sliceEnd + 1)
+            : buffer;
+          res.write(view);
+          nextChunk();
+        })
+        .catch(cleanup);
+      return;
+    }
+
     if (rangeHeader && rangeHeader.startsWith('bytes=')) {
       const parts = rangeHeader.slice(6).split('-');
       const rStart = parseInt(parts[0], 10) || 0;
@@ -1027,20 +1075,18 @@ async function indexIngestedTreeAsync(fullDir) {
 }
 
 function resolveLocalDiskPath(fileKey) {
-  if (!fileKey) return null;
-  const normKey = fileKey.replace(/\\/g, '/');
+  if (!fileKey || String(fileKey).includes('..') || String(fileKey).includes('\0')) return null;
+  const normKey = String(fileKey).replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normKey) return null;
   const sub = normKey.startsWith('Mg/') ? normKey.slice(3) : normKey;
-  const candidates = [
-    path.join('E:\\Mg', sub),
-    path.join('E:\\Mg', normKey),
-    path.join('E:\\', normKey),
-    path.join(STORAGE_DIR, normKey),
-  ];
-  for (const cand of candidates) {
+  const roots = ['E:\\Mg', 'E:\\', STORAGE_DIR];
+  for (const root of roots) {
     try {
-      if (fs.existsSync(cand)) {
-        const st = fs.statSync(cand);
-        if (!st.isDirectory() && st.size > 0) return cand;
+      const rel = root === 'E:\\Mg' && sub !== normKey ? sub : normKey;
+      const { fullPath } = masterApiShield.resolveContainedPath(root, rel, { allowRoot: false });
+      if (fs.existsSync(fullPath)) {
+        const st = fs.statSync(fullPath);
+        if (!st.isDirectory() && st.size > 0) return fullPath;
       }
     } catch {}
   }
@@ -1048,28 +1094,50 @@ function resolveLocalDiskPath(fileKey) {
 }
 
 // ── High-Performance O(1) In-Memory Manifest WebDAV Server ───────────────────
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const method = req.method.toUpperCase();
-  const urlPath = decodeURIComponent(req.url.split('?')[0]);
+  let urlPath = '/';
+  try { urlPath = decodeURIComponent(req.url.split('?')[0]); } catch { res.writeHead(400); return res.end(); }
   const relPath = urlPath.replace(/^\/+|\/+$/g, '');
+
+  const cors = masterNetworkShield.enforceCorsAndPreflight(req, res, {
+    methods: 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK, POST',
+    headers: 'Content-Type, Depth, Destination, Overwrite, Authorization, X-MC-Capability, X-Requested-With, X-OC-Mtime',
+  });
+  if (cors.handled) return;
 
   res.setHeader('DAV', '1, 2');
   res.setHeader('Allow', 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK');
   res.setHeader('MS-Author-Via', 'DAV');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK, POST');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Depth, Destination, Overwrite, Authorization, X-OC-Mtime');
-  res.setHeader('Access-Control-Allow-Private-Network', 'true');
 
-  if (method === 'OPTIONS') {
-    res.writeHead(200, { 'Content-Length': '0' });
-    res.end();
-    return;
+  // Zero Trust check for REST / WebDAV mutating or sensitive control operations
+  const isSensitiveControl =
+    relPath.startsWith('api/') ||
+    relPath.startsWith('__') ||
+    ['PUT', 'DELETE', 'MKCOL', 'MOVE', 'COPY'].includes(method);
+  if (isSensitiveControl) {
+    const auth = await masterApiShield.verifyRequestAuth(req);
+    if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Unauthorized WebDAV/API access' }));
+      return;
+    }
   }
 
-  // ── Telegram Cloud Proxy API ──────────────────────────────────────────
+  // Telegram Proxy disabled unless server-authenticated (never open proxy on 0.0.0.0)
   if (req.url.startsWith('/api/telegram-proxy/') || req.url.startsWith('/telegram-proxy/')) {
+    const auth = await masterApiShield.verifyRequestAuth(req);
+    if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Unauthorized proxy request' }));
+      return;
+    }
     const targetPath = req.url.replace(/^\/(?:api\/)?telegram-proxy/, '');
+    if (!targetPath.startsWith('/bot') && !targetPath.startsWith('/file/bot')) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Blocked Telegram proxy path' }));
+      return;
+    }
     const proxyUrl = `https://api.telegram.org${targetPath}`;
     const proxyReq = https.request(proxyUrl, {
       method: req.method,
@@ -1081,9 +1149,9 @@ const server = http.createServer((req, res) => {
       res.writeHead(proxyRes.statusCode, proxyRes.headers);
       proxyRes.pipe(res);
     });
-    proxyReq.on('error', (e) => {
+    proxyReq.on('error', () => {
       res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Telegram proxy error: ' + e.message }));
+      res.end(JSON.stringify({ ok: false, error: 'Telegram proxy error' }));
     });
     req.pipe(proxyReq);
     return;
@@ -1113,11 +1181,17 @@ const server = http.createServer((req, res) => {
       req.on('end', () => {
         try {
           const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          fs.writeFileSync(sessionFile, JSON.stringify(body, null, 2), 'utf8');
-          if (body && body.email) {
-            const em = body.email.trim().toLowerCase();
-            if (em !== USER_EMAIL) {
-              switchUserContext(em);
+          const sanitized = {
+            id: body.id || null,
+            email: body.email ? String(body.email).trim().toLowerCase() : null,
+            displayName: body.displayName ? String(body.displayName).slice(0, 120) : null,
+            role: body.role === 'admin' ? 'admin' : 'user',
+            timestamp: Date.now(),
+          };
+          fs.writeFileSync(sessionFile, JSON.stringify(sanitized, null, 2), { encoding: 'utf8', mode: 0o600 });
+          if (sanitized.email) {
+            if (sanitized.email !== USER_EMAIL) {
+              switchUserContext(sanitized.email);
             }
           }
           const out = JSON.stringify({ ok: true, saved: true });
@@ -1137,6 +1211,54 @@ const server = http.createServer((req, res) => {
       res.end(out);
       return;
     }
+  }
+
+  // ── Owner-Managed Telegram Bot Pool Storage Endpoints (Port 8766 / EXE Bridge) ──
+  if (relPath === 'api/local-drive/telegram/send' && method === 'POST') {
+    const rawQuery = req.url.includes('?') ? req.url.split('?')[1] : '';
+    const chunkHint = Number.parseInt(new URLSearchParams(rawQuery).get('chunk') || '0', 10) || 0;
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', async () => {
+      try {
+        const relay = await relayMultipartToTelegramPool(
+          Buffer.concat(chunks),
+          String(req.headers['content-type'] || ''),
+          chunkHint,
+          [PROJECT_ROOT, __dirname, process.cwd()]
+        );
+        res.writeHead(relay.status, { 'Content-Type': 'application/json' });
+        res.end(relay.body);
+      } catch (e) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: e?.message || 'Telegram error' }));
+      }
+    });
+    return;
+  }
+  if (relPath === 'api/local-drive/telegram/file' && method === 'GET') {
+    const rawQuery = req.url.includes('?') ? req.url.split('?')[1] : '';
+    const sp = new URLSearchParams(rawQuery);
+    const fileId = (sp.get('fileId') || '').trim();
+    const botIdxRaw = sp.get('botIndex');
+    const botIndex = botIdxRaw !== null ? Number.parseInt(botIdxRaw, 10) : null;
+    if (!fileId) { res.writeHead(400); res.end('Missing fileId'); return; }
+    downloadFromTelegramPool(fileId, Number.isInteger(botIndex) ? botIndex : null, [PROJECT_ROOT, __dirname, process.cwd()])
+      .then((dl) => {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' });
+        res.end(dl.buffer);
+      })
+      .catch((e) => {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: e?.message || 'Telegram download failed' }));
+      });
+    return;
+  }
+  if (relPath === 'api/local-drive/telegram/bots' && method === 'GET') {
+    const out = JSON.stringify({ ok: true, ...getTelegramPoolSummary([PROJECT_ROOT, __dirname, process.cwd()]) });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(out) });
+    res.end(out);
+    return;
   }
 
   // ── Switch User Context API: Seamless Multi-User Drive Isolation ──────
@@ -1275,12 +1397,15 @@ const server = http.createServer((req, res) => {
       const name = f.name || parts[parts.length - 1];
       const parentRel = parts.length > 1 ? parts.slice(0, -1).join('/') : null;
       if (isAll || parentRel === targetParent) {
+        const hasCloudUrl = Array.isArray(f.cloudUrls) && f.cloudUrls.length > 0 && f.cloudUrls[0] !== 'data:empty';
         items.push({
           relPath: norm,
           name,
           isDir: false,
           parentRelPath: parentRel,
           size: f.size || 0,
+          cloudUrls: hasCloudUrl ? f.cloudUrls : [],
+          storagePath: hasCloudUrl ? f.cloudUrls[0] : `zdrive:${norm}`,
           mtime: f.mtime || new Date().toISOString(),
           birthtime: f.birthtime || new Date().toISOString(),
         });
@@ -1327,13 +1452,17 @@ const server = http.createServer((req, res) => {
           const rawRel = parent ? `${parent}/${name}` : name;
           ensureManifestParentFolders(rawRel);
           const now = new Date().toISOString();
-          const cloudUrls = body.cloudUrl ? [body.cloudUrl] : [];
+          const prev = manifest.files[rawRel];
+          const cloudUrls = body.cloudUrl
+            ? [body.cloudUrl]
+            : (Array.isArray(prev?.cloudUrls) ? prev.cloudUrls : []);
           setManifestFile(rawRel, {
+            ...(prev || {}),
             relPath: rawRel,
             name,
-            size: Number(body.size) || 0,
+            size: Number(body.size) || prev?.size || 0,
             mtime: now,
-            birthtime: now,
+            birthtime: prev?.birthtime || now,
             cloudUrls,
           });
           saveManifestDebounced();
@@ -1369,13 +1498,18 @@ const server = http.createServer((req, res) => {
       const st = fs.statSync(targetPath);
       const nowIso = st.mtime.toISOString();
       ensureManifestParentFolders(rawRel);
+      const headerCloudUrl = req.headers['x-cloud-url']
+        ? decodeURIComponent(String(req.headers['x-cloud-url'])).trim()
+        : '';
+      const prevEntry = manifest.files[rawRel];
       setManifestFile(rawRel, {
+        ...(prevEntry || {}),
         relPath: rawRel,
         name: path.basename(rawRel),
         size: st.size,
         mtime: nowIso,
         birthtime: (st.birthtime || st.mtime).toISOString(),
-        cloudUrls: [],
+        cloudUrls: headerCloudUrl ? [headerCloudUrl] : (Array.isArray(prevEntry?.cloudUrls) ? prevEntry.cloudUrls : []),
       });
       saveManifestDebounced();
       notifyRcloneRefresh();
@@ -1685,14 +1819,12 @@ function generateThumbAsync(inputSource, outputPath) {
         const { op, relPath: opRel, newRelPath, name } = body;
         const trashDir = path.join(USER_DATA_DIR, 'trash');
         try { fs.mkdirSync(trashDir, { recursive: true }); } catch {}
-        const cleanOpRel = String(opRel || '').replace(/^[/\\]+/, '').replace(/\\/g, '/');
+        const { fullPath: localPath, cleanRel: cleanOpRel } = masterApiShield.resolveContainedPath(STORAGE_DIR, String(opRel || ''), { allowRoot: false });
         const trashTarget = path.join(trashDir, encodeURIComponent(cleanOpRel));
-        const localPath = path.join(STORAGE_DIR, cleanOpRel);
 
         if (op === 'trash' && cleanOpRel) {
-          // Soft delete: move to trash
-          deleteManifestFile(cleanOpRel);
-          deleteManifestFolder(cleanOpRel);
+          // Soft delete: move to trash (without cascading to Supabase because caller manages remote delete)
+          deleteManifestTree(cleanOpRel, false);
           if (fs.existsSync(localPath)) {
             try {
               if (fs.existsSync(trashTarget)) fs.rmSync(trashTarget, { recursive: true, force: true });
@@ -1714,14 +1846,23 @@ function generateThumbAsync(inputSource, outputPath) {
               fs.renameSync(trashTarget, localPath);
               const st = fs.statSync(localPath);
               ensureManifestParentFolders(cleanOpRel);
-              setManifestFile(cleanOpRel, {
-                relPath: cleanOpRel,
-                name: path.basename(cleanOpRel),
-                size: st.size,
-                mtime: st.mtime.toISOString(),
-                birthtime: (st.birthtime || st.mtime).toISOString(),
-                cloudUrls: [],
-              });
+              if (st.isDirectory()) {
+                setManifestFolder(cleanOpRel, {
+                  relPath: cleanOpRel,
+                  name: path.basename(cleanOpRel),
+                  mtime: st.mtime.toISOString(),
+                  birthtime: (st.birthtime || st.mtime).toISOString(),
+                });
+              } else {
+                setManifestFile(cleanOpRel, {
+                  relPath: cleanOpRel,
+                  name: path.basename(cleanOpRel),
+                  size: st.size,
+                  mtime: st.mtime.toISOString(),
+                  birthtime: (st.birthtime || st.mtime).toISOString(),
+                  cloudUrls: [],
+                });
+              }
             } catch {}
           }
           saveManifestDebounced();
@@ -1732,8 +1873,7 @@ function generateThumbAsync(inputSource, outputPath) {
         }
 
         if ((op === 'delete' || op === 'permanent_delete') && cleanOpRel) {
-          deleteManifestFile(cleanOpRel);
-          deleteManifestFolder(cleanOpRel);
+          deleteManifestTree(cleanOpRel, false);
           try { fs.rmSync(trashTarget, { recursive: true, force: true }); } catch {}
           try { fs.rmSync(localPath, { recursive: true, force: true }); } catch {}
           saveManifestDebounced();
@@ -1743,7 +1883,7 @@ function generateThumbAsync(inputSource, outputPath) {
           return;
         }
         if (op === 'mkdir' && opRel) {
-          const folderRel = opRel.replace(/^[/\\]+/, '').replace(/\\/g, '/');
+          const { fullPath: localDir, cleanRel: folderRel } = masterApiShield.resolveContainedPath(STORAGE_DIR, String(opRel || ''), { allowRoot: false });
           ensureManifestParentFolders(folderRel);
           setManifestFolder(folderRel, {
             relPath: folderRel,
@@ -1751,7 +1891,6 @@ function generateThumbAsync(inputSource, outputPath) {
             mtime: new Date().toISOString(),
             birthtime: new Date().toISOString(),
           });
-          const localDir = path.join(STORAGE_DIR, folderRel);
           try { fs.mkdirSync(localDir, { recursive: true }); } catch {}
           saveManifestDebounced();
           notifyRcloneRefresh();
@@ -1759,27 +1898,70 @@ function generateThumbAsync(inputSource, outputPath) {
           res.end(JSON.stringify({ ok: true }));
           return;
         }
-        if (op === 'rename' && opRel && newRelPath) {
-          const oldEntry = manifest.files[opRel];
-          if (oldEntry) {
-            deleteManifestFile(opRel);
-            oldEntry.relPath = newRelPath;
-            oldEntry.name = path.basename(newRelPath);
-            setManifestFile(newRelPath, oldEntry);
+        if (op === 'rename' && cleanOpRel && newRelPath) {
+          const cleanNewRel = String(newRelPath).replace(/^[/\\]+|[/\\]+$/g, '').replace(/\\/g, '/');
+          if (!cleanNewRel || cleanNewRel.includes('..')) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Invalid destination path' }));
+            return;
           }
-          const oldFolder = manifest.folders[opRel];
-          if (oldFolder) {
-            deleteManifestFolder(opRel);
-            oldFolder.relPath = newRelPath;
-            oldFolder.name = path.basename(newRelPath);
-            setManifestFolder(newRelPath, oldFolder);
+          ensureManifestParentFolders(cleanNewRel);
+
+          const matchedFile = findManifestFile(cleanOpRel);
+          if (matchedFile) {
+            const oldKey = matchedFile.key;
+            const entry = { ...matchedFile.file, relPath: cleanNewRel, name: path.basename(cleanNewRel) };
+            deleteManifestFile(oldKey);
+            setManifestFile(cleanNewRel, entry);
+            const buf = inMemoryStagingBuffers.get(oldKey);
+            if (buf) {
+              inMemoryStagingBuffers.delete(oldKey);
+              inMemoryStagingBuffers.set(cleanNewRel, buf);
+            }
           }
-          const oldLocal = path.join(STORAGE_DIR, opRel);
-          const newLocal = path.join(STORAGE_DIR, newRelPath);
-          try {
-            fs.mkdirSync(path.dirname(newLocal), { recursive: true });
-            fs.renameSync(oldLocal, newLocal);
-          } catch {}
+
+          const matchedFolder = findManifestFolder(cleanOpRel);
+          if (matchedFolder) {
+            const oldFolderKey = matchedFolder.key;
+            const oldPrefix = `${oldFolderKey}/`;
+            const folderEntry = {
+              ...matchedFolder.folder,
+              relPath: cleanNewRel,
+              name: path.basename(cleanNewRel),
+              mtime: new Date().toISOString(),
+            };
+            deleteManifestFolder(oldFolderKey);
+            setManifestFolder(cleanNewRel, folderEntry);
+
+            for (const [k, v] of Object.entries(manifest.folders || {})) {
+              if (k.startsWith(oldPrefix)) {
+                const nextKey = `${cleanNewRel}/${k.slice(oldPrefix.length)}`;
+                deleteManifestFolder(k);
+                setManifestFolder(nextKey, { ...v, relPath: nextKey, name: path.basename(nextKey) });
+              }
+            }
+            for (const [k, v] of Object.entries(manifest.files || {})) {
+              if (k.startsWith(oldPrefix)) {
+                const nextKey = `${cleanNewRel}/${k.slice(oldPrefix.length)}`;
+                deleteManifestFile(k);
+                setManifestFile(nextKey, { ...v, relPath: nextKey, name: path.basename(nextKey) });
+                const buf = inMemoryStagingBuffers.get(k);
+                if (buf) {
+                  inMemoryStagingBuffers.delete(k);
+                  inMemoryStagingBuffers.set(nextKey, buf);
+                }
+              }
+            }
+          }
+
+          const oldLocal = path.join(STORAGE_DIR, cleanOpRel);
+          const newLocal = path.join(STORAGE_DIR, cleanNewRel);
+          if (fs.existsSync(oldLocal)) {
+            try {
+              fs.mkdirSync(path.dirname(newLocal), { recursive: true });
+              fs.renameSync(oldLocal, newLocal);
+            } catch {}
+          }
           saveManifestDebounced();
           notifyRcloneRefresh();
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1804,14 +1986,15 @@ function generateThumbAsync(inputSource, outputPath) {
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         const sourcePath = body.sourcePath ? path.resolve(body.sourcePath) : '';
-        if (!sourcePath || !fs.existsSync(sourcePath)) {
-          res.writeHead(404, { 'Content-Length': '0' });
+        // Only permit ingest from local user directories/drives, block system roots
+        if (!sourcePath || !fs.existsSync(sourcePath) || /^[a-zA-Z]:\\(Windows|Program Files)/i.test(sourcePath)) {
+          res.writeHead(403, { 'Content-Length': '0' });
           res.end();
           return;
         }
         const st = fs.statSync(sourcePath);
         const baseName = path.basename(sourcePath);
-        const destPath = path.join(STORAGE_DIR, baseName);
+        const { fullPath: destPath } = masterApiShield.resolveContainedPath(STORAGE_DIR, baseName, { allowRoot: false });
         const nowIso = st.mtime.toISOString();
 
         // Instant O(1) NTFS pointer rename if on D:, or fast native move if cross-drive
@@ -2119,7 +2302,7 @@ function generateThumbAsync(inputSource, outputPath) {
           inMemoryStagingBytes += buf.length;
           // Persist bytes to STORAGE_DIR staging so file is never lost on restart
           try {
-            const diskTarget = path.join(STORAGE_DIR, relPath);
+            const { fullPath: diskTarget } = masterApiShield.resolveContainedPath(STORAGE_DIR, relPath, { allowRoot: false });
             fs.mkdirSync(path.dirname(diskTarget), { recursive: true });
             fs.writeFileSync(diskTarget, buf);
           } catch {}
@@ -2140,7 +2323,7 @@ function generateThumbAsync(inputSource, outputPath) {
     }
 
     // Large File Streaming Path (> 32 MB)
-    const localPath = path.join(STORAGE_DIR, relPath);
+    const { fullPath: localPath } = masterApiShield.resolveContainedPath(STORAGE_DIR, relPath, { allowRoot: false });
     const parentDir = path.dirname(localPath);
     fs.promises.mkdir(parentDir, { recursive: true }).then(() => {
       const ws = fs.createWriteStream(localPath, { highWaterMark: 16 * 1024 * 1024 });
@@ -2177,31 +2360,19 @@ function generateThumbAsync(inputSource, outputPath) {
     let deleted = false;
     const prevBuf = inMemoryStagingBuffers.get(relPath);
     if (prevBuf) {
-      inMemoryStagingBuffers.delete(relPath);
       inMemoryStagingBytes = Math.max(0, inMemoryStagingBytes - prevBuf.length);
     }
-    if (manifest.files[relPath]) {
-      deleteManifestFile(relPath);
+    if (deleteManifestTree(relPath, true)) {
       deleted = true;
     }
-    if (manifest.folders[relPath]) {
-      deleteManifestFolder(relPath);
-      const prefix = `${relPath}/`;
-      for (const k of Object.keys(manifest.folders)) {
-        if (k.startsWith(prefix)) deleteManifestFolder(k);
-      }
-      for (const k of Object.keys(manifest.files)) {
-        if (k.startsWith(prefix)) deleteManifestFile(k);
-      }
-      deleted = true;
-    }
-    const localPath = path.join(STORAGE_DIR, relPath);
+    const { fullPath: localPath } = masterApiShield.resolveContainedPath(STORAGE_DIR, relPath, { allowRoot: false });
     if (fs.existsSync(localPath)) {
       fs.promises.rm(localPath, { recursive: true, force: true }).catch(() => {});
       deleted = true;
     }
     if (deleted) {
       saveManifestDebounced();
+      notifyRcloneRefresh();
       res.writeHead(204, { 'Content-Length': '0' });
       res.end();
     } else {
@@ -2346,6 +2517,9 @@ function mapDrive(forceRemount = false) {
         '--dir-perms=0777',
         '--vfs-cache-mode=full',
         `--cache-dir=${vfsCacheDir}`,
+        '--vfs-write-back=500ms',
+        '--vfs-write-wait=250ms',
+        '--vfs-cache-poll-interval=1s',
         '--vfs-cache-max-age=1m',
         '--vfs-cache-max-size=1G',
         '--vfs-read-chunk-size=128k',
@@ -2416,12 +2590,21 @@ function pruneVfsCache() {
 }
 
 function registerStartupPersistence() {
+  if (process.env.MASTER_DESKTOP_MANAGED === '1') {
+    return;
+  }
   const vbsPath = path.join(USER_DATA_DIR, 'start-cloud-drive.vbs');
   const nodeExe = process.execPath;
 
+  const safePort = Number.parseInt(String(PORT), 10) || 8766;
+  const safeLetter = /^[A-Z]$/i.test(String(DRIVE_LETTER)) ? String(DRIVE_LETTER).toUpperCase() : 'Z';
+  const safeUser = String(USER_EMAIL || '').replace(/[^a-zA-Z0-9@._+-]/g, '');
+
   const vbsContent = [
     'Set WshShell = CreateObject("WScript.Shell")',
-    `WshShell.Run """${nodeExe}"" ""${__filename}"" --port=${PORT} --drive=${DRIVE_LETTER} --user=${USER_EMAIL}", 0, False`,
+    'Set WshEnv = WshShell.Environment("Process")',
+    'WshEnv("ELECTRON_RUN_AS_NODE") = "1"',
+    `WshShell.Run """${nodeExe}"" ""${__filename}"" --port=${safePort} --drive=${safeLetter} --user=${safeUser}", 0, False`,
   ].join('\r\n') + '\r\n';
   try {
     fs.writeFileSync(vbsPath, vbsContent, 'utf8');
@@ -2456,18 +2639,25 @@ function registerStartupPersistence() {
 let supabaseSyncActive = false;
 let supabaseSyncClient = null;
 
-async function getSupabaseSyncClient() {
+const DEFAULT_SUPABASE_URL = '';
+const DEFAULT_SUPABASE_ANON_KEY = '';
+
+async function getSupabaseSyncClient(preferredUrl = '', preferredKey = '') {
   if (supabaseSyncClient) return supabaseSyncClient;
   try {
+    let sbUrl = (preferredUrl || process.env.VITE_SUPABASE_URL || '').trim();
+    let sbKey = (preferredKey || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
     const envPath = path.join(PROJECT_ROOT, '.env');
-    if (fs.existsSync(envPath)) {
+    if ((!sbUrl || !sbKey) && fs.existsSync(envPath)) {
       const content = fs.readFileSync(envPath, 'utf8');
-      const sbUrl = content.match(/VITE_SUPABASE_URL=([^\r\n]+)/)?.[1]?.trim();
-      const sbKey = content.match(/VITE_SUPABASE_ANON_KEY=([^\r\n]+)/)?.[1]?.trim();
-      if (sbUrl && sbKey) {
-        const { createClient } = await import('@supabase/supabase-js');
-        supabaseSyncClient = createClient(sbUrl, sbKey, { auth: { persistSession: false } });
-      }
+      sbUrl = sbUrl || content.match(/VITE_SUPABASE_URL=([^\r\n]+)/)?.[1]?.trim() || '';
+      sbKey = sbKey || content.match(/VITE_SUPABASE_ANON_KEY=([^\r\n]+)/)?.[1]?.trim() || '';
+    }
+    sbUrl = sbUrl || DEFAULT_SUPABASE_URL;
+    sbKey = sbKey || DEFAULT_SUPABASE_ANON_KEY;
+    if (sbUrl && sbKey) {
+      const { createClient } = await import('@supabase/supabase-js');
+      supabaseSyncClient = createClient(sbUrl, sbKey, { auth: { persistSession: false } });
     }
   } catch (err) {
     // Supabase module might not be available or network offline
@@ -2480,136 +2670,273 @@ async function runSupabaseSyncLoop() {
   supabaseSyncActive = true;
 
   try {
-    const sb = await getSupabaseSyncClient();
-    if (sb) {
-      // Pick the session file with the newest mtime
-      const candidateFiles = [
-        path.join(USER_DATA_DIR, 'active-web-session.json'),
-        path.join(USER_DATA_DIR, 'user-session.json'),
-      ];
+    const candidateFiles = [
+      path.join(USER_DATA_DIR, 'active-web-session.json'),
+      path.join(USER_DATA_DIR, 'user-session.json'),
+    ];
 
-      let userToken = null;
-      let userId = null;
-      let activeEmail = null;
-      let newestMtime = 0;
+    let userToken = null;
+    let userRefreshToken = null;
+    let userId = null;
+    let activeEmail = null;
+    let sessionSbUrl = '';
+    let sessionSbKey = '';
+    let newestMtime = 0;
 
-      for (const cf of candidateFiles) {
-        if (fs.existsSync(cf)) {
-          try {
-            const st = fs.statSync(cf);
-            if (st.mtimeMs > newestMtime) {
-              const s = JSON.parse(fs.readFileSync(cf, 'utf8').replace(/^\uFEFF/, ''));
-              if (s && s.email) {
-                newestMtime = st.mtimeMs;
-                activeEmail = s.email.trim().toLowerCase();
-                userToken = s.accessToken || null;
-                userId = s.id || null;
-              }
+    for (const cf of candidateFiles) {
+      if (fs.existsSync(cf)) {
+        try {
+          const st = fs.statSync(cf);
+          if (st.mtimeMs > newestMtime) {
+            const s = JSON.parse(fs.readFileSync(cf, 'utf8').replace(/^\uFEFF/, ''));
+            if (s && s.email) {
+              newestMtime = st.mtimeMs;
+              activeEmail = s.email.trim().toLowerCase();
+              userToken = s.accessToken || null;
+              userRefreshToken = s.refreshToken || null;
+              userId = s.id || null;
+              sessionSbUrl = s.supabaseUrl || sessionSbUrl;
+              sessionSbKey = s.supabaseAnonKey || sessionSbKey;
             }
-          } catch {}
+          }
+        } catch {}
+      }
+    }
+
+    if (activeEmail && activeEmail !== USER_EMAIL) {
+      switchUserContext(activeEmail);
+    }
+
+    const sb = await getSupabaseSyncClient(sessionSbUrl, sessionSbKey);
+    if (sb && userToken) {
+      await sb.auth.setSession({ access_token: userToken, refresh_token: userRefreshToken || '' }).catch(() => {});
+
+      // 0. Flush any Z: Explorer deletions up to Supabase before pulling
+      const pendingFolderDeletes = Array.isArray(manifest.deletedSupabaseFolderIds) ? manifest.deletedSupabaseFolderIds : [];
+      if (pendingFolderDeletes.length > 0) {
+        try {
+          await sb.from('folders').update({ deleted_at: new Date().toISOString() }).in('id', pendingFolderDeletes);
+        } catch {}
+        manifest.deletedSupabaseFolderIds = [];
+        saveManifestDebounced();
+      }
+      const pendingFileDeletes = Array.isArray(manifest.deletedSupabaseFileIds) ? manifest.deletedSupabaseFileIds : [];
+      if (pendingFileDeletes.length > 0) {
+        try {
+          await sb.from('files').update({ deleted_at: new Date().toISOString() }).in('id', pendingFileDeletes);
+        } catch {}
+        manifest.deletedSupabaseFileIds = [];
+        saveManifestDebounced();
+      }
+
+      // 1. Pull remote folders and build id <-> relPath hierarchy maps
+      let fQuery = sb.from('folders').select('id,owner_id,parent_folder_id,name,created_at,updated_at').is('deleted_at', null);
+      if (userId && !isMasterAdmin) {
+        fQuery = fQuery.eq('owner_id', userId);
+      } else if (userId) {
+        fQuery = fQuery.eq('owner_id', userId);
+      }
+      const { data: remoteFolders } = await fQuery.limit(500);
+      const folderById = new Map();
+      if (Array.isArray(remoteFolders)) {
+        for (const rf of remoteFolders) folderById.set(rf.id, rf);
+      }
+
+      const folderIdToRel = new Map();
+      const relToFolderId = new Map();
+      const resolveRemoteFolderRel = (fid) => {
+        if (!fid) return '';
+        if (folderIdToRel.has(fid)) return folderIdToRel.get(fid);
+        const parts = [];
+        let cur = fid;
+        let guard = 0;
+        while (cur && guard++ < 25) {
+          const rec = folderById.get(cur);
+          if (!rec) break;
+          parts.unshift(rec.name);
+          cur = rec.parent_folder_id;
+        }
+        const rel = parts.join('/');
+        if (rel) {
+          folderIdToRel.set(fid, rel);
+          relToFolderId.set(rel.toLowerCase(), fid);
+        }
+        return rel;
+      };
+
+      let updatedManifest = false;
+      if (Array.isArray(remoteFolders)) {
+        for (const rf of remoteFolders) {
+          const fRel = resolveRemoteFolderRel(rf.id);
+          if (fRel && !findManifestFolder(fRel)) {
+            ensureManifestParentFolders(fRel);
+            setManifestFolder(fRel, {
+              relPath: fRel,
+              name: rf.name,
+              mtime: rf.updated_at || rf.created_at || new Date().toISOString(),
+              birthtime: rf.created_at || new Date().toISOString(),
+              supabaseId: rf.id,
+            });
+            updatedManifest = true;
+          } else if (fRel) {
+            const found = findManifestFolder(fRel);
+            if (found && !found.folder.supabaseId) {
+              found.folder.supabaseId = rf.id;
+            }
+          }
         }
       }
 
-      if (activeEmail && activeEmail !== USER_EMAIL) {
-        switchUserContext(activeEmail);
+      // 2. Pull remote files into Z: (strict owner isolation)
+      let rQuery = sb.from('files').select('*').is('deleted_at', null);
+      if (userId) {
+        rQuery = rQuery.eq('owner_id', userId);
+      } else if (!isMasterAdmin) {
+        rQuery = rQuery.eq('owner_id', 'none');
       }
 
-      if (userToken) {
-        await sb.auth.setSession({ access_token: userToken, refresh_token: '' }).catch(() => {});
+      const { data: remoteFiles, error: rErr } = await rQuery.limit(500);
+      if (!rErr && Array.isArray(remoteFiles)) {
+        const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+        const remoteIdSet = new Set(remoteFiles.map((rf) => rf.id));
+        const remoteRelSet = new Set();
 
-        // 1. Pull remote files uploaded from Netlify site into Z (Strict user isolation):
-        let rQuery = sb
-          .from('files')
-          .select('*')
-          .is('deleted_at', null);
+        for (const rf of remoteFiles) {
+          const folderRel = rf.parent_folder_id ? resolveRemoteFolderRel(rf.parent_folder_id) : '';
+          const rel = folderRel ? `${folderRel}/${rf.name}` : rf.name;
+          remoteRelSet.add(rel.toLowerCase());
 
-        if (userId) {
-          rQuery = rQuery.eq('owner_id', userId);
-        } else if (!isMasterAdmin) {
-          rQuery = rQuery.eq('owner_id', 'none');
-        }
-
-        const { data: remoteFiles, error: rErr } = await rQuery.limit(100);
-
-        if (!rErr && Array.isArray(remoteFiles)) {
-          let updatedManifest = false;
-          const botToken = (process.env.VITE_TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || '').trim();
-
-          for (const rf of remoteFiles) {
-            const rel = rf.name;
-            if (!manifest.files[rel] && !manifest.files[fileCaseMap.get(rel.toLowerCase())]) {
-              const urls = [];
-
-              if (rf.storage_path?.startsWith('tgcloud:')) {
-                try {
-                  const desc = JSON.parse(rf.storage_path.slice('tgcloud:'.length));
-                  for (const c of desc.chunks || []) {
-                    if (c.provider === 'catbox' && c.url) {
-                      urls.push(c.url);
-                    } else if (c.provider === 'telegram') {
-                      let fp = c.filePath;
-                      if (!fp && c.fileId) {
-                        try {
-                          const r = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${c.fileId}`);
-                          const j = await r.json();
-                          fp = j.result?.file_path;
-                        } catch {}
-                      }
-                      if (fp) {
-                        urls.push(`https://api.telegram.org/file/bot${botToken}/${fp}`);
-                      }
+          const existing = findManifestFile(rel);
+          if (!existing) {
+            const urls = [];
+            if (rf.storage_path?.startsWith('tgcloud:')) {
+              try {
+                const desc = JSON.parse(rf.storage_path.slice('tgcloud:'.length));
+                for (const c of desc.chunks || []) {
+                  if (c.provider === 'catbox' && c.url) {
+                    urls.push(c.url);
+                  } else if (c.provider === 'telegram') {
+                    let fp = c.filePath;
+                    if (!fp && c.fileId && botToken) {
+                      try {
+                        const r = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${c.fileId}`);
+                        const j = await r.json();
+                        fp = j.result?.file_path;
+                      } catch {}
+                    }
+                    if (fp && botToken) {
+                      urls.push(`https://api.telegram.org/file/bot${botToken}/${fp}`);
                     }
                   }
-                } catch {}
-              } else if (rf.storage_path?.startsWith('http')) {
-                urls.push(rf.storage_path);
-              }
+                }
+              } catch {}
+            } else if (rf.storage_path?.startsWith('http')) {
+              urls.push(rf.storage_path);
+            }
 
-              setManifestFile(rel, {
-                relPath: rel,
-                name: rf.name,
-                size: rf.size_bytes || 0,
-                mtime: rf.created_at || new Date().toISOString(),
-                birthtime: rf.created_at || new Date().toISOString(),
-                cloudUrls: urls,
-              });
+            ensureManifestParentFolders(rel);
+            setManifestFile(rel, {
+              relPath: rel,
+              name: rf.name,
+              size: rf.size_bytes || 0,
+              mtime: rf.updated_at || rf.created_at || new Date().toISOString(),
+              birthtime: rf.created_at || new Date().toISOString(),
+              cloudUrls: urls.length > 0 ? urls : (rf.storage_path ? [rf.storage_path] : []),
+              supabaseId: rf.id,
+            });
+            updatedManifest = true;
+          } else if (!existing.file.supabaseId) {
+            existing.file.supabaseId = rf.id;
+            updatedManifest = true;
+          }
+        }
+
+        // Remove items previously synced from Supabase that were deleted remotely
+        for (const [mRel, mFile] of Object.entries(manifest.files || {})) {
+          if (mFile?.supabaseId && !remoteIdSet.has(mFile.supabaseId)) {
+            deleteManifestFile(mRel);
+            updatedManifest = true;
+          }
+        }
+
+        // 3. Push local folders & cloud-offloaded files created on Z: up to Supabase
+        if (userId) {
+          const defaultRoots = new Set(['Work Documents', 'Media & Videos', 'Shared Projects']);
+          const sortedLocalFolders = Object.keys(manifest.folders || {})
+            .filter((k) => !defaultRoots.has(k) && !relToFolderId.has(k.toLowerCase()))
+            .sort((a, b) => a.split('/').length - b.split('/').length);
+
+          for (const fRel of sortedLocalFolders) {
+            const fObj = manifest.folders[fRel];
+            if (!fObj) continue;
+            const pRel = getParentRel(fRel);
+            const parentId = pRel ? (relToFolderId.get(pRel.toLowerCase()) || null) : null;
+            let insFolder = null;
+            try {
+              const resFolder = await sb
+                .from('folders')
+                .insert({
+                  owner_id: userId,
+                  parent_folder_id: parentId,
+                  name: fObj.name || path.basename(fRel),
+                  color: '#3b82f6',
+                })
+                .select('id')
+                .single();
+              insFolder = resFolder.data || null;
+            } catch {}
+            if (insFolder?.id) {
+              fObj.supabaseId = insFolder.id;
+              relToFolderId.set(fRel.toLowerCase(), insFolder.id);
               updatedManifest = true;
             }
           }
 
-          if (updatedManifest) {
-            saveManifestDebounced();
-            notifyRcloneRefresh();
-          }
+          for (const [relPath, fileInfo] of Object.entries(manifest.files || {})) {
+            if (
+              fileInfo &&
+              fileInfo.name &&
+              !fileInfo.supabaseId &&
+              !remoteRelSet.has(relPath.toLowerCase()) &&
+              fileInfo.cloudUrls &&
+              fileInfo.cloudUrls.length > 0 &&
+              fileInfo.cloudUrls[0] !== 'data:empty'
+            ) {
+              const ext = path.extname(fileInfo.name).replace(/^\./, '').toLowerCase();
+              const storagePath = fileInfo.cloudUrls[0];
+              const fileMime = mimeType(fileInfo.name);
+              const parentRel = getParentRel(relPath);
+              const parentId = parentRel ? (relToFolderId.get(parentRel.toLowerCase()) || null) : null;
 
-          // 2. Push local files created on Z: drive up to Supabase
-          if (userId) {
-            const remoteNameSet = new Set(remoteFiles.map((rf) => (rf.name || '').toLowerCase()));
-            for (const [relPath, fileInfo] of Object.entries(manifest.files || {})) {
-              if (
-                fileInfo &&
-                fileInfo.name &&
-                !remoteNameSet.has(fileInfo.name.toLowerCase()) &&
-                fileInfo.cloudUrls &&
-                fileInfo.cloudUrls.length > 0 &&
-                fileInfo.cloudUrls[0] !== 'data:empty'
-              ) {
-                const ext = path.extname(fileInfo.name).replace(/^\./, '').toLowerCase();
-                const storagePath = fileInfo.cloudUrls[0];
-                const fileMime = mimeType(fileInfo.name);
-
-                await sb.from('files').insert({
-                  owner_id: userId,
-                  name: fileInfo.name,
-                  storage_path: storagePath,
-                  mime_type: fileMime,
-                  size_bytes: fileInfo.size || 0,
-                  extension: ext,
-                }).catch(() => {});
+              let insFile = null;
+              try {
+                const resFile = await sb
+                  .from('files')
+                  .insert({
+                    owner_id: userId,
+                    parent_folder_id: parentId,
+                    name: fileInfo.name,
+                    storage_path: storagePath,
+                    mime_type: fileMime,
+                    size_bytes: fileInfo.size || 0,
+                    extension: ext,
+                  })
+                  .select('id')
+                  .single();
+                insFile = resFile.data || null;
+              } catch {}
+              if (insFile?.id) {
+                fileInfo.supabaseId = insFile.id;
+                updatedManifest = true;
               }
             }
           }
         }
+      }
+
+      if (updatedManifest) {
+        saveManifestDebounced();
+        notifyRcloneRefresh();
       }
     }
   } catch (err) {
@@ -2620,8 +2947,9 @@ async function runSupabaseSyncLoop() {
   }
 }
 
+const BIND_HOST = process.env.WEBDAV_HOST || '127.0.0.1';
 function startListening() {
-  server.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, BIND_HOST, () => {
     console.log('─'.repeat(65));
     console.log('☁️  MASTER CLOUD 10 TB Online Cloud Server is RUNNING!');
     console.log(`   Server URL:     ${WEBDAV_URL}`);
@@ -2630,17 +2958,18 @@ function startListening() {
     console.log(`   Storage Mode:   Zero-Disk Online Cloud Offload (0 Bytes kept on C:/D:!)`);
     console.log('─'.repeat(65));
     registerStartupPersistence();
-    mapDrive();
+    mapDrive(true);
     setInterval(pruneVfsCache, 60000);
     // Start background Online Cloud Offloader
     setTimeout(runCloudOffloaderLoop, 1500);
 
-    // Start background Supabase bidirectional sync
+    // Start background Supabase sync
     setTimeout(runSupabaseSyncLoop, 2000);
 
-    // Start Web Application server on port 3000 (Production React App + Direct API Proxy)
-    try {
-      const DIST_DIR = path.join(PROJECT_ROOT, 'dist');
+    // Start Web Application server on port 3000 only when running standalone (not inside Electron EXE)
+    if (process.env.MASTER_DESKTOP_MANAGED !== '1') {
+      try {
+        const DIST_DIR = path.join(PROJECT_ROOT, 'dist');
       const webAppServer = http.createServer((wReq, wRes) => {
         const parsedUrl = new URL(wReq.url, `http://${wReq.headers.host || 'localhost:3000'}`);
         const pathname = decodeURIComponent(parsedUrl.pathname);
@@ -2651,10 +2980,11 @@ function startListening() {
           return;
         }
 
-        // 2. Serve static production assets from dist/
+        // 2. Serve static production assets from dist/ (safe canonical boundary check)
         if (fs.existsSync(DIST_DIR)) {
-          let filePath = path.join(DIST_DIR, pathname.replace(/^\/+/, ''));
-          if (!filePath.startsWith(DIST_DIR)) {
+          const safeDistBase = path.resolve(DIST_DIR);
+          let filePath = path.resolve(safeDistBase, pathname.replace(/^\/+/, ''));
+          if (filePath !== safeDistBase && !filePath.startsWith(safeDistBase + path.sep)) {
             wRes.writeHead(403);
             wRes.end();
             return;
@@ -2684,7 +3014,8 @@ function startListening() {
             const contentType = mimeMap[ext] || 'application/octet-stream';
             wRes.writeHead(200, {
               'Content-Type': contentType,
-              'Access-Control-Allow-Origin': '*',
+              'X-Content-Type-Options': 'nosniff',
+              'X-Frame-Options': 'SAMEORIGIN',
               'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
             });
             fs.createReadStream(filePath).pipe(wRes);
@@ -2709,25 +3040,42 @@ function startListening() {
         wRes.end(`<!DOCTYPE html><html><head><title>Master Cloud</title></head><body><script>window.location.replace('https://mastercloud09.netlify.app' + window.location.pathname + window.location.hash + window.location.search);</script></body></html>`);
       });
 
-      // Kill any stray process holding port 3000
+function getListeningPidsOnPort(port) {
+  try {
+    const out = spawnSync('cmd', ['/c', 'netstat -ano -p tcp'], { encoding: 'utf8' }).stdout || '';
+    const pids = new Set();
+    const suffix = `:${port}`;
+    for (const rawLine of out.split(/\r?\n/)) {
+      const parts = rawLine.trim().split(/\s+/);
+      if (parts.length >= 5 && parts[0] === 'TCP' && parts[3] === 'LISTENING' && parts[1].endsWith(suffix)) {
+        const pid = Number(parts[4]);
+        if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && pid !== process.ppid) {
+          pids.add(String(pid));
+        }
+      }
+    }
+    return [...pids];
+  } catch {
+    return [];
+  }
+}
+
+      // Kill ONLY a stray process actively LISTENING on port 3000 (never client sockets!)
       try {
-        const r3000 = spawnSync('cmd', ['/c', 'netstat -ano | findstr :3000'], { encoding: 'utf8' });
-        const pids = [...new Set(
-          (r3000.stdout || '').split('\n')
-            .map(l => l.trim().split(/\s+/).pop())
-            .filter(p => p && /^\d+$/.test(p) && p !== '0' && Number(p) !== process.pid)
-        )];
-        for (const pid of pids) spawnSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' });
+        for (const pid of getListeningPidsOnPort(3000)) {
+          spawnSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' });
+        }
       } catch {}
 
-      webAppServer.listen(3000, '0.0.0.0', () => {
+      webAppServer.listen(3000, process.env.WEBAPP_HOST || '127.0.0.1', () => {
         console.log('   Web Application: http://localhost:3000 (Local Drive Direct Access + Fast Preview)');
       });
-      webAppServer.on('error', (err) => {
-        console.warn('⚠️ Web app server on port 3000 warning:', err.message);
-      });
-    } catch (e) {
-      console.warn('⚠️ Web app server setup warning:', e.message);
+        webAppServer.on('error', (err) => {
+          console.warn('⚠️ Web app server on port 3000 warning:', err.message);
+        });
+      } catch (e) {
+        console.warn('⚠️ Web app server setup warning:', e.message);
+      }
     }
   });
 }
@@ -2735,17 +3083,23 @@ function startListening() {
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
     try {
-      const r = spawnSync('cmd', ['/c', `netstat -ano | findstr :${PORT}`], { encoding: 'utf8' });
-      const pids = [...new Set(
-        (r.stdout || '').split('\n')
-          .map(l => l.trim().split(/\s+/).pop())
-          .filter(p => p && /^\d+$/.test(p) && p !== '0' && Number(p) !== process.pid)
-      )];
+      const out = spawnSync('cmd', ['/c', 'netstat -ano -p tcp'], { encoding: 'utf8' }).stdout || '';
+      const suffix = `:${PORT}`;
+      const pids = new Set();
+      for (const rawLine of out.split(/\r?\n/)) {
+        const parts = rawLine.trim().split(/\s+/);
+        if (parts.length >= 5 && parts[0] === 'TCP' && parts[3] === 'LISTENING' && parts[1].endsWith(suffix)) {
+          const pid = Number(parts[4]);
+          if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && pid !== process.ppid) {
+            pids.add(String(pid));
+          }
+        }
+      }
       for (const pid of pids) {
         spawnSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' });
       }
     } catch { /* ignore */ }
-    setTimeout(startListening, 200);
+    setTimeout(startListening, 250);
   } else {
     console.error('Server error:', err.message);
     process.exit(1);

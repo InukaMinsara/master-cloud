@@ -13,7 +13,7 @@ import { FileRequestDialog } from '@/components/sharing/FileRequestDialog';
 import { VersionHistoryDialog } from '@/components/versions/VersionHistoryDialog';
 import { SmartCleanupDialog } from '@/components/cleanup/SmartCleanupDialog';
 import { NewFolderModal } from '@/components/files/NewFolderModal';
-import { TopUpModal } from '@/components/topup/TopUpModal';
+import { UniversalExtremeAssistant } from '@/features/ai/extreme/UniversalExtremeAssistant';
 import { Toaster } from 'sonner';
 import { useFileStore } from '@/stores/fileStore';
 import { ContextMenu } from '@/components/context-menu/ContextMenu';
@@ -31,14 +31,38 @@ export function AppLayout() {
     return <Navigate to={`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   }
 
+  const isDocsEditor =
+    location.pathname.startsWith('/canvas/docs') ||
+    location.pathname.startsWith('/canvas/slides') ||
+    location.pathname.startsWith('/canvas/sheets') ||
+    location.pathname.startsWith('/canvas/forms') ||
+    location.pathname.startsWith('/canvas/draw') ||
+    location.pathname.startsWith('/canvas/sites') ||
+    location.pathname.startsWith('/canvas/vids') ||
+    location.pathname.startsWith('/canvas/pics') ||
+    location.pathname.startsWith('/canvas/maps') ||
+    location.pathname.startsWith('/canvas/whiteboard') ||
+    location.pathname.startsWith('/whiteboard') ||
+    location.pathname.startsWith('/canvas/notes') ||
+    location.pathname.startsWith('/notes') ||
+    location.pathname.startsWith('/canvas/tasks') ||
+    location.pathname.startsWith('/tasks') ||
+    location.pathname.startsWith('/canvas/calendar') ||
+    location.pathname.startsWith('/calendar') ||
+    location.pathname.startsWith('/canvas/pdf') ||
+    location.pathname.startsWith('/pdf') ||
+    location.pathname === '/play' ||
+    location.pathname.startsWith('/play/') ||
+    location.pathname.startsWith('/canvas/play');
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-background text-foreground antialiased">
       {/* Left Navigation Sidebar (Desktop) */}
-      <Sidebar />
+      {!isDocsEditor && <Sidebar />}
 
       {/* Main Column */}
       <div className="flex flex-col flex-1 h-full min-w-0 overflow-hidden">
-        <AppHeader />
+        {!isDocsEditor && <AppHeader />}
         
         <main className="flex flex-1 h-full min-h-0 overflow-hidden relative pb-16 md:pb-0">
           <div className="flex flex-col flex-1 h-full min-h-0 min-w-0 overflow-hidden">
@@ -46,12 +70,12 @@ export function AppLayout() {
           </div>
 
           {/* Right-hand details sidebar workspace */}
-          {activeDetailsItem && <FileDetailsSidebar />}
+          {!isDocsEditor && activeDetailsItem && <FileDetailsSidebar />}
         </main>
       </div>
 
       {/* Mobile Bottom Navigation Bar (Phone) */}
-      <MobileBottomNav />
+      {!isDocsEditor && <MobileBottomNav />}
 
       {/* Global Interactive Elements & Modals */}
       <ContextMenu />
@@ -65,10 +89,12 @@ export function AppLayout() {
       <VersionHistoryDialog />
       <SmartCleanupDialog />
       <NewFolderModal />
-      <TopUpModal />
+
+      {/* MASTER EXTREME Universal AI Orchestrator */}
+      <UniversalExtremeAssistant />
 
       {/* Toast notifications */}
-      <Toaster position="bottom-left" richColors closeButton />
+      <Toaster position="top-right" richColors closeButton />
     </div>
   );
 }

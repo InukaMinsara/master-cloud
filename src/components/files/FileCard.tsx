@@ -20,6 +20,15 @@ import {
   Film,
   FileSpreadsheet,
   Presentation,
+  Palette,
+  Globe,
+  Camera,
+  Compass,
+  PenTool,
+  BookOpen,
+  ListTodo,
+  Calendar,
+  FilePenLine,
 } from 'lucide-react';
 import { FileItem } from '@/types/file';
 import { formatBytes, formatDateRelative, getFileCategory } from '@/lib/utils';
@@ -159,6 +168,36 @@ export function FileCard({ file, allFiles }: FileCardProps) {
         }
         if (['pptx', 'ppt', 'mslide'].includes(ext)) {
           return <Presentation className="h-4 w-4 text-amber-500 shrink-0" />;
+        }
+        if (['mdraw'].includes(ext)) {
+          return <Palette className="h-4 w-4 text-[#ec4899] shrink-0" />;
+        }
+        if (['msite'].includes(ext)) {
+          return <Globe className="h-4 w-4 text-[#0891b2] shrink-0" />;
+        }
+        if (['mvid'].includes(ext)) {
+          return <Film className="h-4 w-4 text-[#06b6d4] shrink-0" />;
+        }
+        if (['mpic'].includes(ext)) {
+          return <Camera className="h-4 w-4 text-[#6366f1] shrink-0" />;
+        }
+        if (['mmap'].includes(ext)) {
+          return <Compass className="h-4 w-4 text-[#10b981] shrink-0" />;
+        }
+        if (['mboard'].includes(ext)) {
+          return <PenTool className="h-4 w-4 text-[#f59e0b] shrink-0" />;
+        }
+        if (['mnote'].includes(ext)) {
+          return <BookOpen className="h-4 w-4 text-[#4f46e5] shrink-0" />;
+        }
+        if (['mtask'].includes(ext)) {
+          return <ListTodo className="h-4 w-4 text-[#14b8a6] shrink-0" />;
+        }
+        if (['mcal', 'ics'].includes(ext)) {
+          return <Calendar className="h-4 w-4 text-[#e11d48] shrink-0" />;
+        }
+        if (['pdf', 'mpdf'].includes(ext)) {
+          return <FilePenLine className="h-4 w-4 text-[#dc2626] shrink-0" />;
         }
         return <FileText className="h-4 w-4 text-blue-500 shrink-0" />;
     }
@@ -366,6 +405,76 @@ export function FileCard({ file, allFiles }: FileCardProps) {
                 <Presentation className="h-7 w-7" />
               </div>
               <span className="text-[10px] font-mono font-bold text-amber-500/80 uppercase">Presentation</span>
+            </div>
+          ) : ['mdraw'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-pink-500/5 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-pink-500/15 text-[#ec4899] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <Palette className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#ec4899]/80 uppercase">Vector Draw</span>
+            </div>
+          ) : ['msite'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-cyan-500/5 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-cyan-500/15 text-[#0891b2] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <Globe className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#0891b2]/80 uppercase">Master Site</span>
+            </div>
+          ) : ['mvid'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-cyan-400/10 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-cyan-400/20 text-[#06b6d4] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <Film className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#06b6d4]/90 uppercase">CapCut Edit</span>
+            </div>
+          ) : ['mpic'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-indigo-500/10 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-indigo-500/20 text-[#6366f1] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <Camera className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#6366f1]/90 uppercase">Master Pics</span>
+            </div>
+          ) : ['mmap'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-emerald-500/10 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-emerald-500/20 text-[#10b981] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <Compass className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#10b981]/90 uppercase">Master Maps</span>
+            </div>
+          ) : ['mboard'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-amber-500/10 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-amber-500/20 text-[#f59e0b] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <PenTool className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#f59e0b]/90 uppercase">Whiteboard</span>
+            </div>
+          ) : ['mnote'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-indigo-500/10 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-indigo-500/20 text-[#4f46e5] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <BookOpen className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#4f46e5]/90 uppercase">Master Notes</span>
+            </div>
+          ) : ['mtask'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-teal-500/10 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-teal-500/20 text-[#14b8a6] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <ListTodo className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#14b8a6]/90 uppercase">Master Tasks</span>
+            </div>
+          ) : ['mcal', 'ics'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-rose-500/10 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-rose-500/20 text-[#e11d48] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <Calendar className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#e11d48]/90 uppercase">Calendar</span>
+            </div>
+          ) : ['mpdf'].includes(ext) ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-red-500/10 w-full h-full">
+              <div className="h-12 w-12 rounded-2xl bg-red-500/20 text-[#dc2626] flex items-center justify-center group-hover:scale-110 transition-transform">
+                <FilePenLine className="h-7 w-7" />
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#dc2626]/90 uppercase">Master PDF</span>
             </div>
           ) : category === 'code' ? (
             <div className="flex flex-col items-center justify-center gap-2 p-4 text-center bg-indigo-500/5 w-full h-full">

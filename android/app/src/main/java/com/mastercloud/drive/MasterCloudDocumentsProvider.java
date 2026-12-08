@@ -102,7 +102,7 @@ public class MasterCloudDocumentsProvider extends DocumentsProvider {
                         + "Storage Mode:   Stream Mode (0-Byte phone disk consumed)\n"
                         + "Authority:      com.mastercloud.drive.documents\n\n"
                         + "Everything you save into this folder syncs seamlessly with your\n"
-                        + "Master Cloud account (ruwanguruthuma@gmail.com).\n";
+                        + "authenticated Master Cloud account.\n";
                 try (FileOutputStream fos = new FileOutputStream(readme)) {
                     fos.write(content.getBytes(StandardCharsets.UTF_8));
                 }
@@ -182,7 +182,10 @@ public class MasterCloudDocumentsProvider extends DocumentsProvider {
     public String createDocument(String parentDocumentId, String mimeType, String displayName)
             throws FileNotFoundException {
         final File parent = getFileForDocId(parentDocumentId);
-        File file = new File(parent, displayName);
+        if (displayName == null || displayName.isEmpty() || displayName.contains("/") || displayName.contains("\\") || displayName.contains("..")) {
+            throw new FileNotFoundException("Invalid document name");
+        }
+        File file = resolveSafeChild(parent, displayName);
         try {
             if (Document.MIME_TYPE_DIR.equals(mimeType)) {
                 if (!file.mkdir()) {
@@ -195,7 +198,7 @@ public class MasterCloudDocumentsProvider extends DocumentsProvider {
             }
             return getDocIdForFile(file);
         } catch (IOException e) {
-            throw new FileNotFoundException("Failed to create document: " + e.getMessage());
+            throw new FileNotFoundException("Failed to create document");
         }
     }
 
@@ -261,22 +264,36 @@ public class MasterCloudDocumentsProvider extends DocumentsProvider {
         return "root";
     }
 
+    private File resolveSafeChild(File root, String rel) throws FileNotFoundException {
+        try {
+            String baseCanonical = root.getCanonicalPath();
+            File candidate = new File(root, rel);
+            String candidateCanonical = candidate.getCanonicalPath();
+            if (!candidateCanonical.equals(baseCanonical) && !candidateCanonical.startsWith(baseCanonical + File.separator)) {
+                throw new FileNotFoundException("Path traversal attempt rejected");
+            }
+            return candidate;
+        } catch (IOException e) {
+            throw new FileNotFoundException("Path resolution failed");
+        }
+    }
+
     private File getFileForDocId(String docId) throws FileNotFoundException {
         if ("root".equals(docId) || docId == null || docId.isEmpty()) {
             return baseDir;
         }
         if (docId.startsWith("root:")) {
             String rel = docId.substring(5);
-            File target = new File(baseDir, rel);
+            File target = resolveSafeChild(baseDir, rel);
             if (target.exists()) {
                 return target;
             }
         }
-        File target = new File(baseDir, docId);
+        File target = resolveSafeChild(baseDir, docId);
         if (target.exists()) {
             return target;
         }
-        throw new FileNotFoundException("Missing document with id " + docId);
+        throw new FileNotFoundException("Missing document");
     }
 
     private String getTypeForFile(File file) {

@@ -1,0 +1,29 @@
+{
+  "installerVersion": "2.1.0-universal",
+  "installationStatus": "Complete",
+  "installedAt": "2026-11-23T06:40:37.842Z",
+  "installDurationMs": 61,
+  "hardwareDetectionStatus": "Complete",
+  "quickOptimizationStatus": "Pending",
+  "memoryTargetStatus": "Evaluated",
+  "stabilityStatus": "Verified",
+  "dependenciesVerified": [
+    "native-win32-binary-verified",
+    "zero-uac-elevation-safe",
+    "no-pagefile-interference",
+    "no-registry-interference",
+    "fast-swap-path-ready"
+  ],
+  "systemSummary": {
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13420H",
+    "cpuCores": 12,
+    "totalRamGB": 15.64,
+    "freeRamGB": 5.62,
+    "usedRamGB": 10.02,
+    "usedPct": 64,
+    "hardwareTier": "BALANCED (16GB)",
+    "platform": "win32",
+    "osRelease": "10.0.26300"
+  },
+  "engineReady": true
+}

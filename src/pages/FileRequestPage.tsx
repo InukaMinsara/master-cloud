@@ -52,12 +52,16 @@ export function FileRequestPage() {
 
     const filesArray = Array.from(fileList);
     try {
+      const { validateUploadFile } = await import('@/security/MasterStorageShield');
       for (let i = 0; i < filesArray.length; i++) {
         const file = filesArray[i];
 
-        // Check max size
-        if (request.max_file_size_bytes && file.size > request.max_file_size_bytes) {
-          toast.error(`File "${file.name}" exceeds maximum allowed size of ${formatBytes(request.max_file_size_bytes)}`);
+        const validation = await validateUploadFile(file, {
+          maxBytes: request.max_file_size_bytes || 524288000,
+          allowedExtensions: request.allowed_extensions,
+        });
+        if (!validation.valid) {
+          toast.error(`"${file.name}" rejected: ${validation.reasons.join('; ')}`);
           continue;
         }
 
@@ -67,7 +71,7 @@ export function FileRequestPage() {
 
         setUploadedFiles(prev => [...prev, file.name]);
       }
-      toast.success('Files successfully uploaded to requester!');
+      toast.success('Files checked and uploaded cleanly!');
     } catch (err: any) {
       toast.error(err.message || 'Upload failed');
     } finally {

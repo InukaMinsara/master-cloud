@@ -8,6 +8,14 @@ import {
   Star,
   Trash2,
   Film,
+  Camera,
+  Compass,
+  PenTool,
+  BookOpen,
+  ListTodo,
+  Calendar,
+  FilePenLine,
+  Disc3,
   Clapperboard,
   PieChart,
   Plus,
@@ -15,11 +23,20 @@ import {
   Upload,
   ChevronLeft,
   ChevronRight,
-  Gift,
   FileText,
+  FileSpreadsheet,
   Presentation,
+  CheckSquare,
+  Palette,
+  Globe,
   Sparkles,
   Cpu,
+  Zap,
+  Code2,
+  Layers,
+  Bot,
+  Box,
+  AudioLines,
 } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
 import { useUploadStore } from '@/stores/uploadStore';
@@ -30,12 +47,14 @@ import { Progress } from '@/components/ui/progress';
 import { formatBytes } from '@/lib/utils';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
+import { isMasterCloudDesktopApp } from '@/services/desktopBridge';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown';
 import { UserAvatar } from '@/components/common/UserAvatar';
 
 export function Sidebar() {
+  const isDesktopExe = isMasterCloudDesktopApp();
   const navigate = useNavigate();
-  const { sidebarCollapsed, toggleSidebar, setNewFolderModalOpen, setTopUpModalOpen } = useUIStore();
+  const { sidebarCollapsed, toggleSidebar, setNewFolderModalOpen } = useUIStore();
   const { addFiles } = useUploadStore();
   const { currentFolderId } = useFileStore();
   const { user } = useAuthStore();
@@ -47,7 +66,7 @@ export function Sidebar() {
   React.useEffect(() => {
     const updateStats = () => setStorageBreakdown(api.getStorageBreakdown());
     window.addEventListener('mc_storage_updated', updateStats);
-    const interval = setInterval(updateStats, 3000);
+    const interval = setInterval(updateStats, 15000);
     return () => {
       window.removeEventListener('mc_storage_updated', updateStats);
       clearInterval(interval);
@@ -63,14 +82,15 @@ export function Sidebar() {
   const navItems = [
     { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
     { label: 'My Drive', path: '/drive', icon: HardDrive },
-    { label: 'Master AI', path: '/ai', icon: Sparkles, badge: 'Core' },
+    { label: 'Master AI', path: '/ai', icon: Sparkles, badge: 'AI' },
     { label: 'Shared with me', path: '/shared', icon: Users },
     { label: 'Recent', path: '/recent', icon: Clock },
     { label: 'Starred', path: '/starred', icon: Star },
     { label: 'Media Library', path: '/media', icon: Film },
+    { label: 'Master Play', path: '/play', icon: Disc3, badge: 'Music' },
     { label: 'Video Player', path: '/player', icon: Clapperboard, badge: 'Pro' },
     { label: 'Storage Analytics', path: '/storage', icon: PieChart },
-    { label: 'Master RAM', path: '/master-ram', icon: Cpu, badge: '500GB' },
+    ...(isDesktopExe ? [{ label: 'Master RAM', path: '/master-ram', icon: Cpu, badge: 'EXE' }] : []),
     { label: 'Trash', path: '/trash', icon: Trash2 },
   ];
 
@@ -82,7 +102,7 @@ export function Sidebar() {
     >
       {/* Brand Header */}
       <div className="flex h-16 items-center justify-between px-4 border-b border-border/60">
-        <NavLink to="/" className="flex items-center gap-3 overflow-hidden">
+        <NavLink to={isDesktopExe ? '/drive' : '/'} className="flex items-center gap-3 overflow-hidden">
           <img src="/logo-icon.svg" alt="Master Cloud" className="h-9 w-9 shrink-0 drop-shadow rounded-xl object-contain" />
           {!sidebarCollapsed && (
             <div className="flex flex-col">
@@ -227,19 +247,6 @@ export function Sidebar() {
               <span>Open Z:</span>
             </a>
           </div>
-
-          {/* Quick Top-Up CTA Button */}
-          <button
-            onClick={() => setTopUpModalOpen(true)}
-            className="w-full mt-2.5 flex items-center justify-between p-2 rounded-xl bg-gradient-to-r from-amber-500/10 to-orange-500/10 hover:from-amber-500/20 hover:to-orange-500/20 border border-amber-500/25 text-amber-400 text-xs font-bold transition-all shadow-sm cursor-pointer"
-            title="Follow social accounts to earn +500 GB storage per account"
-          >
-            <div className="flex items-center gap-1.5">
-              <Gift className="h-3.5 w-3.5 text-amber-400" />
-              <span>Free Top Up</span>
-            </div>
-            <span className="text-[10px] bg-amber-500/20 px-1.5 py-0.5 rounded-md font-extrabold">+500GB</span>
-          </button>
         </div>
       )}
 

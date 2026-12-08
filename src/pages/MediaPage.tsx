@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Film, Image as ImageIcon, Video, Music, Play, Upload, Clapperboard } from 'lucide-react';
+import { Film, Image as ImageIcon, Video, Music, Play, Upload, Clapperboard, Disc3 } from 'lucide-react';
 import { api } from '@/services/api';
 import { TelegramCloudService } from '@/services/telegramCloudService';
 import { VideoPosterService } from '@/services/videoPosterService';
@@ -326,6 +326,17 @@ export function MediaPage() {
               <Music className="h-3.5 w-3.5 text-rose-500" /> Audio
             </button>
           </div>
+
+          {/* Master Play Studio button */}
+          <Button
+            onClick={() => navigate('/play')}
+            variant="outline"
+            size="sm"
+            className="rounded-xl h-9 gap-1.5 text-xs font-semibold border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-300 hover:bg-fuchsia-500/20 shrink-0"
+          >
+            <Disc3 className="h-3.5 w-3.5" />
+            <span>Master Play</span>
+          </Button>
 
           {/* Dedicated Pro Video Player button */}
           <Button

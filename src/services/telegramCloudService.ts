@@ -16,15 +16,19 @@ export interface CloudChunkMeta {
   provider: 'telegram' | 'catbox';
   fileId?: string; // Telegram file_id
   filePath?: string; // Telegram relative file path
+  botIndex?: number; // Multi-bot pool index that owns fileId
+  chatId?: string; // Target Telegram storage channel
   url?: string; // Multi-CDN direct URL
   size: number;
 }
 
 export interface CloudFileDescriptor {
-  version: 1;
+  version: 1 | 2;
   name: string;
   size: number;
   mimeType: string;
+  encryption?: 'AES-256-GCM';
+  keyB64?: string;
   chunks: CloudChunkMeta[];
   uploadedAt: string;
 }
@@ -157,32 +161,23 @@ export class TelegramCloudService {
   }
 
   /**
-   * Retrieves platform Telegram credentials strictly from environment variables.
-   * Central platform keys ensure users never configure infrastructure keys.
+   * Telegram Cloud uploads are proxied through our authenticated backend API
+   * so the Bot Token NEVER enters browser bundles or client JavaScript memory.
    */
   static getCredentials(): { botToken: string; chatId: string } {
-    const botToken = (import.meta.env.VITE_TELEGRAM_BOT_TOKEN as string) || '';
-    const chatId = (import.meta.env.VITE_TELEGRAM_CHAT_ID as string) || '';
-    return { botToken: botToken.trim(), chatId: chatId.trim() };
+    return { botToken: '', chatId: '' };
   }
 
   static isTelegramConfigured(): boolean {
-    const { botToken, chatId } = this.getCredentials();
-    return Boolean(botToken && chatId);
+    return false;
   }
 
-  private static getApiBase(botToken: string): string {
-    if (typeof window !== 'undefined') {
-      return `/api/telegram-proxy/bot${botToken}`;
-    }
-    return `https://api.telegram.org/bot${botToken}`;
+  private static getApiBase(_botToken: string): string {
+    return '/api/local-drive/telegram';
   }
 
-  private static getFileBase(botToken: string): string {
-    if (typeof window !== 'undefined') {
-      return `/api/telegram-proxy/file/bot${botToken}`;
-    }
-    return `https://api.telegram.org/file/bot${botToken}`;
+  private static getFileBase(_botToken: string): string {
+    return '/api/local-drive/telegram/file';
   }
 
   /**
@@ -196,97 +191,46 @@ export class TelegramCloudService {
     chatId: string
   ): Promise<CloudChunkMeta> {
     const fd = new FormData();
-    fd.append('chat_id', chatId);
-    fd.append('document', chunkBlob, `${fileName}.part${chunkIndex}`);
-    fd.append('caption', `MASTER_CLOUD#${chunkIndex}#${chunkBlob.size}`);
+    fd.append('document', chunkBlob, `${fileName}.part${chunkIndex}.mcenc`);
+    fd.append('caption', `MASTER_CLOUD_ENC#${chunkIndex}#${chunkBlob.size}`);
 
-    const apiBase = this.getApiBase(botToken);
-    const res = await fetch(`${apiBase}/sendDocument`, {
+    const { getProtectedApiHeaders } = await import('@/security/MasterApiShield');
+    const secHeaders = await getProtectedApiHeaders();
+    const res = await fetch(`/api/local-drive/telegram/send?chunk=${chunkIndex}`, {
       method: 'POST',
+      headers: secHeaders,
       body: fd,
     });
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`Telegram upload failed (${res.status}): ${errText}`);
+      throw new Error(`Telegram server proxy upload failed (${res.status}): ${errText}`);
     }
 
     const data = await res.json();
     if (!data.ok || !data.result?.document?.file_id) {
-      throw new Error(`Invalid Telegram API response: ${JSON.stringify(data)}`);
+      throw new Error(`Invalid Telegram API response`);
     }
 
     const fileId = data.result.document.file_id;
-
-    // Resolve file_path from Telegram
-    let filePath = '';
-    try {
-      const pathRes = await fetch(`${apiBase}/getFile?file_id=${fileId}`);
-      if (pathRes.ok) {
-        const pathData = await pathRes.json();
-        if (pathData.ok && pathData.result?.file_path) {
-          filePath = pathData.result.file_path;
-        }
-      }
-    } catch {
-      // Path will be resolved on-demand during read if needed
-    }
+    const botIndex = Number.isInteger(data.botIndex) ? data.botIndex : 0;
+    const resolvedChatId = typeof data.chatId === 'string' ? data.chatId : undefined;
+    const filePath = typeof data.filePath === 'string' ? data.filePath : '';
 
     return {
       index: chunkIndex,
       provider: 'telegram',
       fileId,
       filePath,
+      botIndex,
+      chatId: resolvedChatId,
       size: chunkBlob.size,
     };
   }
 
   /**
-   * Upload a single binary chunk to Multi-CDN fallback (Catbox / Litterbox).
-   */
-  private static async uploadChunkToMultiCDN(
-    chunkBlob: Blob,
-    fileName: string,
-    chunkIndex: number
-  ): Promise<CloudChunkMeta> {
-    const fd = new FormData();
-    fd.append('reqtype', 'fileupload');
-    fd.append('fileToUpload', chunkBlob, `${fileName}.part${chunkIndex}.bin`);
-
-    const endpoints = typeof window !== 'undefined'
-      ? ['/api/catbox-proxy/user/api.php', 'https://catbox.moe/user/api.php']
-      : ['https://catbox.moe/user/api.php'];
-
-    let lastErr: any = null;
-    for (const ep of endpoints) {
-      try {
-        const res = await fetch(ep, {
-          method: 'POST',
-          body: fd,
-        });
-
-        if (res.ok) {
-          const url = (await res.text()).trim();
-          if (url.startsWith('http')) {
-            return {
-              index: chunkIndex,
-              provider: 'catbox',
-              url,
-              size: chunkBlob.size,
-            };
-          }
-        }
-      } catch (e) {
-        lastErr = e;
-      }
-    }
-
-    throw new Error(`Multi-CDN upload failed: ${lastErr?.message || 'Network error'}`);
-  }
-
-  /**
-   * Uploads an entire file to Telegram Cloud + Multi-CDN Hybrid Storage.
-   * Returns a compact `tgcloud:` storage path string containing chunk references.
+   * Uploads an entire file strictly via the Owner's Telegram Bot Cloud Storage.
+   * Returns a compact `tgcloud:` storage path string containing AES-256-GCM chunk references.
    */
   static async uploadFile(
     file: File | Blob,
@@ -309,35 +253,11 @@ export class TelegramCloudService {
       return `tgcloud:${JSON.stringify(desc)}`;
     }
 
-    // 1. FAST DIRECT MULTI-CDN UPLOAD (Full direct streaming up to 1GB with global CORS *)
-    try {
-      const fd = new FormData();
-      fd.append('reqtype', 'fileupload');
-      fd.append('time', '72h');
-      fd.append('fileToUpload', file, fileName);
-
-      // Direct upload to global Multi-CDN (Direct CORS * supported, completely bypasses Netlify 6MB body limit)
-      const uploadEndpoint = 'https://litterbox.catbox.moe/resources/internals/api.php';
-
-      const r = await fetch(uploadEndpoint, {
-        method: 'POST',
-        body: fd,
-      });
-
-      if (r.ok) {
-        const url = (await r.text()).trim();
-        if (url.startsWith('http://') || url.startsWith('https://')) {
-          this.registerCloudMedia(fileName, url);
-          onProgress?.(100, totalSize);
-          return url; // Directly streamable HTTPS media URL
-        }
-      }
-    } catch (cdnErr) {
-      console.warn('[Cloud Upload] Direct Multi-CDN skipped, falling back to Telegram Cloud chunks:', cdnErr);
+    const { isWebCryptoAvailable, generateRandomAes256Key, encryptBytesAes256Gcm } = await import('@/security/MasterDataShield');
+    let encKeyObj: { cryptoKey: CryptoKey; rawBase64: string } | null = null;
+    if (isWebCryptoAvailable()) {
+      encKeyObj = await generateRandomAes256Key();
     }
-
-    const { botToken, chatId } = this.getCredentials();
-    const useTelegram = Boolean(botToken && chatId);
 
     const chunksCount = Math.ceil(totalSize / this.CHUNK_SIZE_BYTES);
     const uploadedChunks: CloudChunkMeta[] = [];
@@ -346,32 +266,17 @@ export class TelegramCloudService {
     for (let i = 0; i < chunksCount; i++) {
       const start = i * this.CHUNK_SIZE_BYTES;
       const end = Math.min(start + this.CHUNK_SIZE_BYTES, totalSize);
-      const chunkBlob = file.slice(start, end);
-
-      let chunkMeta: CloudChunkMeta | null = null;
-      let lastErr: any = null;
-
-      // 1. Try Telegram Cloud first if configured
-      if (useTelegram) {
-        try {
-          chunkMeta = await this.uploadChunkToTelegram(chunkBlob, fileName, i, botToken, chatId);
-        } catch (err) {
-          console.warn(`[Telegram Cloud] Chunk ${i} upload failed, trying Multi-CDN fallback:`, err);
-          lastErr = err;
-        }
+      let chunkBlob = file.slice(start, end);
+      if (encKeyObj) {
+        const plainBuf = await chunkBlob.arrayBuffer();
+        const cipherBytes = await encryptBytesAes256Gcm(plainBuf, encKeyObj.cryptoKey, `${fileName}#${i}`);
+        chunkBlob = new Blob([cipherBytes as BlobPart], { type: 'application/octet-stream' });
       }
 
-      // 2. Fallback to Multi-CDN if Telegram is not configured or failed
-      if (!chunkMeta) {
-        try {
-          chunkMeta = await this.uploadChunkToMultiCDN(chunkBlob, fileName, i);
-        } catch (err: any) {
-          throw new Error(`All cloud upload providers failed for chunk ${i}: ${lastErr?.message || err.message}`);
-        }
-      }
+      const chunkMeta = await this.uploadChunkToTelegram(chunkBlob, fileName, i, '', '');
 
       uploadedChunks.push(chunkMeta);
-      bytesUploadedSoFar += chunkBlob.size;
+      bytesUploadedSoFar += end - start;
 
       if (onProgress) {
         const pct = Math.min(100, Math.round((bytesUploadedSoFar / totalSize) * 100));
@@ -380,10 +285,12 @@ export class TelegramCloudService {
     }
 
     const descriptor: CloudFileDescriptor = {
-      version: 1,
+      version: encKeyObj ? 2 : 1,
       name: fileName,
       size: totalSize,
       mimeType,
+      encryption: encKeyObj ? 'AES-256-GCM' : undefined,
+      keyB64: encKeyObj ? encKeyObj.rawBase64 : undefined,
       chunks: uploadedChunks,
       uploadedAt: new Date().toISOString(),
     };
@@ -392,69 +299,25 @@ export class TelegramCloudService {
   }
 
   /**
-   * Fetches a chunk's raw Blob.
+   * Fetches a chunk's raw Blob with optional multi-bot index and public share authorization.
    */
-  private static async fetchChunkBlob(chunk: CloudChunkMeta): Promise<Blob> {
+  private static async fetchChunkBlob(chunk: CloudChunkMeta, shareToken?: string): Promise<Blob> {
     if (chunk.provider === 'telegram') {
-      const { botToken } = this.getCredentials();
-      const apiBase = this.getApiBase(botToken);
-      const fileBase = this.getFileBase(botToken);
-      let filePath = chunk.filePath;
-
-      // If filePath not cached, query Telegram API
-      if (!filePath && chunk.fileId && botToken) {
-        const pathRes = await fetch(`${apiBase}/getFile?file_id=${chunk.fileId}`);
-        if (pathRes.ok) {
-          const pathData = await pathRes.json();
-          filePath = pathData.result?.file_path;
+      const { getProtectedApiHeaders } = await import('@/security/MasterApiShield');
+      const secHeaders = await getProtectedApiHeaders();
+      const targetId = chunk.fileId || chunk.filePath || '';
+      if (targetId) {
+        const qs = new URLSearchParams({ fileId: targetId });
+        if (Number.isInteger(chunk.botIndex)) qs.set('botIndex', String(chunk.botIndex));
+        if (shareToken) qs.set('shareToken', shareToken);
+        const res = await fetch(`/api/local-drive/telegram/file?${qs.toString()}`, {
+          headers: secHeaders,
+        });
+        if (res.ok && !res.headers.get('content-type')?.includes('text/html')) {
+          return await res.blob();
         }
       }
-
-      if (filePath && botToken) {
-        const urlsToTry: string[] = [
-          `${fileBase}/${filePath}`,
-          `https://api.telegram.org/file/bot${botToken}/${filePath}`,
-        ];
-
-        for (const url of urlsToTry) {
-          try {
-            const res = await fetch(url);
-            // Ensure response is valid binary, not Netlify SPA fallback HTML!
-            if (res.ok && !res.headers.get('content-type')?.includes('text/html')) {
-              return await res.blob();
-            }
-          } catch (err) {
-            console.warn(`[Telegram Cloud] Fetch chunk attempt failed on ${url}:`, err);
-          }
-        }
-      }
-
-      // If initial fetch failed or filePath expired, refresh directly via getFile
-      if (chunk.fileId && botToken) {
-        try {
-          const pathRes = await fetch(`${apiBase}/getFile?file_id=${chunk.fileId}`);
-          if (pathRes.ok) {
-            const pathData = await pathRes.json();
-            const freshPath = pathData.result?.file_path;
-            if (freshPath) {
-              chunk.filePath = freshPath;
-              const urlsToTry = [
-                `${fileBase}/${freshPath}`,
-                `https://api.telegram.org/file/bot${botToken}/${freshPath}`,
-              ];
-              for (const u of urlsToTry) {
-                const res = await fetch(u);
-                if (res.ok && !res.headers.get('content-type')?.includes('text/html')) {
-                  return await res.blob();
-                }
-              }
-            }
-          }
-        } catch (refreshErr) {
-          console.warn(`[Telegram Cloud] Failed to refresh expired file_path for chunk ${chunk.index}:`, refreshErr);
-        }
-      }
-      throw new Error(`Failed to fetch chunk ${chunk.index} from Telegram`);
+      throw new Error(`Failed to fetch chunk ${chunk.index} via server Telegram proxy`);
     } else {
       // Catbox / Multi-CDN
       if (!chunk.url) throw new Error(`Missing Multi-CDN URL for chunk ${chunk.index}`);
@@ -467,9 +330,9 @@ export class TelegramCloudService {
   }
 
   /**
-   * Downloads and reconstructs the full file Blob from cloud chunks.
+   * Downloads and reconstructs the full file Blob from cloud chunks using bounded RAM-safe concurrency.
    */
-  static async downloadFile(storagePath: string): Promise<Blob> {
+  static async downloadFile(storagePath: string, shareToken?: string): Promise<Blob> {
     if (!storagePath.startsWith('tgcloud:')) {
       throw new Error('Not a Telegram Cloud storage path');
     }
@@ -481,16 +344,37 @@ export class TelegramCloudService {
       return new Blob([], { type: desc.mimeType });
     }
 
+    let cryptoKey: CryptoKey | null = null;
+    if (desc.encryption === 'AES-256-GCM' && desc.keyB64) {
+      const { importAes256KeyBase64 } = await import('@/security/MasterDataShield');
+      cryptoKey = await importAes256KeyBase64(desc.keyB64);
+    }
+
+    const fetchMaybeDecrypt = async (c: CloudChunkMeta, idx: number): Promise<Blob> => {
+      const rawBlob = await this.fetchChunkBlob(c, shareToken);
+      if (cryptoKey) {
+        const { decryptBytesAes256Gcm } = await import('@/security/MasterDataShield');
+        const plain = await decryptBytesAes256Gcm(await rawBlob.arrayBuffer(), cryptoKey, `${desc.name}#${idx}`);
+        return new Blob([plain as BlobPart], { type: 'application/octet-stream' });
+      }
+      return rawBlob;
+    };
+
     if (desc.chunks.length === 1) {
-      const blob = await this.fetchChunkBlob(desc.chunks[0]);
+      const blob = await fetchMaybeDecrypt(desc.chunks[0], 0);
       return new Blob([blob], { type: desc.mimeType });
     }
 
-    // Multi-chunk parallel download
+    // Bounded worker-pool (4 chunks max in flight) prevents RAM blowup & Telegram 429 on large files
     const chunkBlobs: Blob[] = new Array(desc.chunks.length);
+    let cursor = 0;
+    const workerCount = Math.min(4, desc.chunks.length);
     await Promise.all(
-      desc.chunks.map(async (c, idx) => {
-        chunkBlobs[idx] = await this.fetchChunkBlob(c);
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < desc.chunks.length) {
+          const idx = cursor++;
+          chunkBlobs[idx] = await fetchMaybeDecrypt(desc.chunks[idx], idx);
+        }
       })
     );
 
@@ -498,22 +382,16 @@ export class TelegramCloudService {
   }
 
   /**
-   * Returns a direct streaming URL if the file consists of a single chunk on CDN/Telegram.
+   * Returns a direct streaming URL if the file consists of a single unencrypted chunk on CDN.
    */
   static getDirectStreamUrl(storagePath: string): string | null {
     if (!storagePath.startsWith('tgcloud:')) return null;
     try {
       const desc: CloudFileDescriptor = JSON.parse(storagePath.slice('tgcloud:'.length));
+      if (desc.encryption) return null; // Encrypted chunks require Web Crypto decryption via downloadFile()
       if (desc.chunks.length === 1) {
         const c = desc.chunks[0];
-        // 1. Providers with inline headers (Catbox) work for all media types
         if (c.provider === 'catbox' && c.url) return c.url;
-
-        // 2. Direct Telegram file URL can be used for images (<img> tags are unaffected by Content-Disposition: attachment)
-        if (c.provider === 'telegram' && c.filePath && (desc.mimeType?.startsWith('image/') || desc.name?.match(/\.(png|jpe?g|gif|webp|svg)$/i))) {
-          const { botToken } = this.getCredentials();
-          return `https://api.telegram.org/file/bot${botToken}/${c.filePath}`;
-        }
       }
     } catch {}
     return null;

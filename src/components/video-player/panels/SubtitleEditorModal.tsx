@@ -12,6 +12,7 @@ import {
   Check,
   Sliders,
   Sparkles,
+  Search,
 } from 'lucide-react';
 import { useVideoPlayerStore } from '@/stores/videoPlayerStore';
 import {
@@ -19,6 +20,7 @@ import {
   formatSrtTimestamp,
   exportToSrt,
   exportToVtt,
+  exportToAss,
   downloadSubtitleFile,
 } from '@/services/subtitleParser';
 import { speechToTextEngine, TranscriptionEvent } from '@/services/videoIntelligence';
@@ -119,6 +121,22 @@ export function SubtitleEditorModal({ videoRef }: { videoRef: React.RefObject<HT
     toast.success('Exported WebVTT (.vtt) subtitles!');
   };
 
+  const handleExportAss = () => {
+    if (cues.length === 0) {
+      toast.error('No cues to export.');
+      return;
+    }
+    const content = exportToAss(cues, fileName || undefined);
+    const baseName = fileName ? fileName.replace(/\.[^/.]+$/, '') : 'subtitles';
+    downloadSubtitleFile(`${baseName}.ass`, content, 'text/plain');
+    toast.success('Exported Advanced SubStation Alpha (.ass) subtitles!');
+  };
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const filteredCues = cues.filter((c) =>
+    c.text.toLowerCase().includes(searchQuery.toLowerCase()),
+  );
+
   const jumpToCue = (start: number) => {
     const video = videoRef.current;
     if (video) {
@@ -211,7 +229,36 @@ export function SubtitleEditorModal({ videoRef }: { videoRef: React.RefObject<HT
               <Download className="w-3.5 h-3.5" />
               Export .VTT
             </Button>
+            <Button
+              onClick={handleExportAss}
+              variant="ghost"
+              size="sm"
+              className="rounded-xl h-8 gap-1.5 text-xs text-purple-300 hover:bg-purple-500/10"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export .ASS
+            </Button>
           </div>
+        </div>
+
+        {/* Feature 38: Transcript Search with Click-to-Seek */}
+        <div className="relative shrink-0">
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
+          <input
+            type="text"
+            placeholder="Search dialogue in transcript (click any cue to seek playhead)..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-white/40 outline-none focus:border-cyan-500/50 transition-colors"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Live speech transcription preview feedback */}
@@ -256,16 +303,16 @@ export function SubtitleEditorModal({ videoRef }: { videoRef: React.RefObject<HT
 
         {/* Cue Table / List */}
         <div className="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[220px]">
-          {cues.length === 0 ? (
+          {filteredCues.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-48 text-center text-white/50 space-y-2">
               <FileText className="w-8 h-8 text-white/20" />
-              <p className="text-xs">No subtitle cues loaded.</p>
+              <p className="text-xs">{searchQuery ? 'No matching dialogue found.' : 'No subtitle cues loaded.'}</p>
               <p className="text-[11px] text-white/40 max-w-xs">
-                Upload an SRT/VTT file, use Live Voice Transcription, or click &quot;Add Cue at Playhead&quot;.
+                {searchQuery ? 'Try another keyword search term.' : 'Upload an SRT/VTT file, use Live Voice Transcription, or click "Add Cue at Playhead".'}
               </p>
             </div>
           ) : (
-            cues.map((cue, idx) => (
+            filteredCues.map((cue, idx) => (
               <div
                 key={cue.id}
                 className="group flex items-start justify-between p-2.5 rounded-xl bg-white/5 border border-white/10 hover:border-cyan-500/30 transition-all gap-3"

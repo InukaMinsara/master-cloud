@@ -51,7 +51,7 @@ export function getFileCategory(mimeType: string, extension: string): FileCatego
   if (mime.startsWith('video/') || ['mp4', 'webm', 'mov', 'avi', 'mkv', 'flv'].includes(ext)) {
     return 'video';
   }
-  if (mime.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'aac', 'flac', 'm4a'].includes(ext)) {
+  if (mime.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'aac', 'flac', 'm4a', 'opus', 'weba'].includes(ext)) {
     return 'audio';
   }
   if (
@@ -96,12 +96,9 @@ export function generateSecureToken(length: number = 24): string {
     for (let i = 0; i < length; i++) {
       token += chars[values[i] % chars.length];
     }
-  } else {
-    for (let i = 0; i < length; i++) {
-      token += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
+    return token;
   }
-  return token;
+  throw new Error('Cryptographically secure random generator unavailable');
 }
 
 export async function calculateFileChecksum(file: File): Promise<string> {

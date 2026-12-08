@@ -14,7 +14,16 @@ import {
   Presentation,
   CheckSquare,
   Palette,
+  Globe,
+  Film,
+  Camera,
+  Compass,
+  PenTool,
   BookOpen,
+  ListTodo,
+  Calendar,
+  FilePenLine,
+  Disc3,
   Eye,
   Download,
   Share2,
@@ -79,15 +88,6 @@ export function HomePage() {
       color: 'text-emerald-500',
       bg: 'bg-emerald-500/10',
     },
-  ];
-
-  const canvasApps = [
-    { name: 'Master Docs', desc: 'Rich collaborative document editor with version snapshots.', icon: FileText, color: '#2563eb' },
-    { name: 'Master Sheets', desc: 'High-speed spreadsheet engine with formula computing.', icon: FileSpreadsheet, color: '#059669' },
-    { name: 'Master Slides', desc: 'Modern presentation deck builder with live transitions.', icon: Presentation, color: '#d97706' },
-    { name: 'Master Forms', desc: 'Interactive forms and survey data collection suite.', icon: CheckSquare, color: '#7c3aed' },
-    { name: 'Master Draw', desc: 'Vector diagramming and architectural whiteboard.', icon: Palette, color: '#e11d48' },
-    { name: 'Master Notes', desc: 'Categorized markdown notebooks and knowledge base.', icon: BookOpen, color: '#4f46e5' },
   ];
 
   return (
@@ -363,7 +363,7 @@ export function HomePage() {
             {/* TAB CONTENT 2: WEB OPERATING SYSTEM MOCKUP */}
             {activeHeroTab === 'web' && (
               <div className="p-6 sm:p-8 space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="p-5 rounded-2xl border border-border/80 bg-secondary/30 space-y-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Storage Allocation</span>
                     <h3 className="text-3xl font-black text-foreground">10,240 GB</h3>
@@ -374,35 +374,6 @@ export function HomePage() {
                     <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Encryption & Isolation</span>
                     <h3 className="text-3xl font-black text-foreground">AES-256 GCM</h3>
                     <p className="text-xs text-primary font-semibold">PostgreSQL Row-Level Security Protected</p>
-                  </div>
-
-                  <div className="p-5 rounded-2xl border border-border/80 bg-secondary/30 space-y-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Productivity Suite</span>
-                    <h3 className="text-3xl font-black text-foreground">Master Canvas</h3>
-                    <p className="text-xs text-indigo-500 font-semibold">Docs, Sheets, Slides, Forms, Draw, Notes</p>
-                  </div>
-                </div>
-
-                {/* Web Canvas Suite Apps Carousel */}
-                <div className="space-y-3">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Included Master Canvas Productivity Editors
-                  </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
-                    {canvasApps.map((app) => {
-                      const Icon = app.icon;
-                      return (
-                        <div key={app.name} className="p-3.5 rounded-2xl border border-border/70 bg-card hover:border-primary/50 transition-colors space-y-2 text-center">
-                          <div
-                            className="h-10 w-10 mx-auto rounded-xl flex items-center justify-center shadow-sm"
-                            style={{ backgroundColor: `${app.color}15`, color: app.color }}
-                          >
-                            <Icon className="h-5 w-5" />
-                          </div>
-                          <h5 className="font-bold text-xs text-foreground">{app.name}</h5>
-                        </div>
-                      );
-                    })}
                   </div>
                 </div>
 
@@ -584,7 +555,7 @@ export function HomePage() {
               Windows Context Menu & Right-Click Shell Integration
             </h3>
             <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-              Right-click any file or directory in Windows File Explorer to trigger Master Cloud actions. Toggle offline status, generate secure share links, inspect version history, or open assets in Master Canvas with zero context switching.
+              Right-click any file or directory in Windows File Explorer to trigger Master Cloud actions. Toggle offline status, generate secure share links, inspect version history, or manage cloud assets with zero context switching.
             </p>
             <div className="flex flex-wrap gap-2 pt-2">
               <Badge variant="secondary" className="text-[11px]">Make Available Offline</Badge>
@@ -614,48 +585,6 @@ export function HomePage() {
               </Button>
             </Link>
           </div>
-        </div>
-      </section>
-
-      {/* ─── 05. MASTER CANVAS PRODUCTIVITY SUITE ─── */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
-        <div className="text-center max-w-3xl mx-auto space-y-4">
-          <span className="text-xs font-extrabold uppercase tracking-widest text-primary">
-            Productivity & Creation Suite
-          </span>
-          <h2 className="text-3xl sm:text-5xl font-black text-foreground tracking-tight">
-            Master Canvas. Create Everything in One Place.
-          </h2>
-          <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
-            Every file created in Master Canvas is automatically saved directly to your 10 TB Master Cloud Drive with instant auto-save and continuous version snapshots.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {canvasApps.map((app) => {
-            const Icon = app.icon;
-            return (
-              <div
-                key={app.name}
-                className="p-6 rounded-3xl border border-border/80 bg-card shadow-sm hover:shadow-lg transition-all space-y-4 group"
-              >
-                <div
-                  className="h-12 w-12 rounded-2xl flex items-center justify-center transition-transform group-hover:scale-110 shadow-sm"
-                  style={{ backgroundColor: `${app.color}15`, color: app.color }}
-                >
-                  <Icon className="h-6 w-6" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-foreground group-hover:text-primary transition-colors">
-                    {app.name}
-                  </h3>
-                  <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                    {app.desc}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
         </div>
       </section>
 

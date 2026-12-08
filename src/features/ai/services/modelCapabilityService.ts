@@ -50,6 +50,7 @@ export class ModelCapabilityService {
     const hasCode =
       id.includes('code') ||
       id.includes('dev') ||
+      id.includes('gemma') ||
       id.includes('120b') ||
       id.includes('70b') ||
       id.includes('qwen') ||
@@ -61,6 +62,8 @@ export class ModelCapabilityService {
     const hasReasoning =
       id.includes('reason') ||
       id.includes('r1') ||
+      id.includes('gemini') ||
+      id.includes('gemma') ||
       id.includes('120b') ||
       id.includes('qwen') ||
       id.includes('flint') ||
@@ -68,9 +71,9 @@ export class ModelCapabilityService {
 
     // 6. Context Length Heuristic
     let contextLength = 131072;
-    if (id.includes('nano') || id.includes('flash')) contextLength = 262144;
-    if (id.includes('1m') || id.includes('ling')) contextLength = 1048576;
-    if (id.includes('256k')) contextLength = 262144;
+    if (id.includes('gemini') || id.includes('1m') || id.includes('ling')) contextLength = 1048576;
+    else if (id.includes('gemma') || id.includes('256k')) contextLength = 262144;
+    else if (id.includes('nano') || id.includes('flash')) contextLength = 262144;
 
     return {
       hasVision,

@@ -169,7 +169,7 @@ export function ContactPage() {
                 <span className="font-bold text-emerald-500">Healthy</span>
               </div>
               <div className="flex justify-between pt-2">
-                <span className="text-muted-foreground">Master Canvas Suite:</span>
+                <span className="text-muted-foreground">Cloud Share &amp; Transfer:</span>
                 <span className="font-bold text-emerald-500">Operational</span>
               </div>
             </div>

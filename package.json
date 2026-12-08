@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node --max-old-space-size=8192 ./node_modules/vite/bin/vite.js build",
     "lint": "tsc --noEmit",
     "test": "node scripts/testRunner.js",
     "bot:keys": "node scripts/xkiro-bot.mjs",
@@ -18,7 +18,9 @@
     "desktop:start": "electron desktop/main.cjs",
     "desktop:build": "node scripts/build-desktop.mjs",
     "vgpu:start": "node scripts/master-50x-vgpu.mjs",
+    "car:gateway": "node server/car-gateway.mjs",
     "vgpu:install": "node scripts/master-50x-vgpu.mjs --install",
+    "ram:install": "node scripts/install-master-ram.mjs",
     "ram:start": "node scripts/master-ram-engine.mjs",
     "ram:optimize": "node scripts/master-ram-engine.mjs --optimize-once",
     "security:scan": "node scripts/security-shield.mjs --all",
@@ -37,21 +39,33 @@
     "@capacitor/status-bar": "^8.0.4",
     "@heyputer/puter.js": "^2.6.5",
     "@supabase/supabase-js": "^2.49.1",
+    "@turf/turf": "^7.5.1",
+    "@types/three": "^0.187.0",
     "canvas-confetti": "^1.9.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
+    "exifr": "^7.1.3",
+    "geomagnetism": "^0.2.0",
     "hls.js": "^1.7.4",
     "jszip": "^3.10.1",
     "lucide-react": "^0.475.0",
+    "maplibre-gl": "^6.20.0",
+    "ngeohash": "^0.6.4",
     "onnxruntime-web": "^1.31.1",
+    "open-location-code": "^1.0.3",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
+    "pmtiles": "^4.5.0",
     "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.29.0",
+    "satellite.js": "^7.2.0",
     "sonner": "^2.0.1",
+    "suncalc": "^2.1.4",
     "tailwind-merge": "^3.0.1",
+    "three": "^0.187.0",
     "xlsx": "^0.18.5",
     "zustand": "^5.0.3"
   },
@@ -92,7 +106,9 @@
       "shortcutName": "Master Cloud",
       "runAfterFinish": true,
       "createDesktopShortcut": "always",
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "artifactName": "MASTER CLOUD Setup.exe",
+      "uninstallDisplayName": "Master Cloud"
     },
     "protocols": [
       {
@@ -103,18 +119,30 @@
       }
     ],
     "files": [
-      "desktop/**/*",
+      "dist/**/*",
+      "!dist/releases/**/*",
+      "!dist/master-ram-standalone/**/*",
+      "!dist/test_media/**/*",
+      "desktop/main.cjs",
+      "desktop/engine.cjs",
+      "desktop/preload.cjs",
+      "desktop/icon.ico",
+      "desktop/icon.png",
+      "desktop/drive-icon.ico",
+      "desktop/master-docs.ico",
+      "desktop/ui/**/*",
+      "server/**/*",
       "scripts/webdav-server.mjs",
-      "scripts/master-50x-vgpu.mjs",
       "scripts/master-ram-engine.mjs",
       "scripts/ram-zstd-worker.mjs",
-      "scripts/cloud-manifest.json",
       "scripts/bin/rclone.exe",
       "scripts/bin/master-ram-win32.exe",
       "public/logo-icon.svg"
     ],
     "asarUnpack": [
-      "scripts/**/*"
+      "server/**/*",
+      "scripts/**/*",
+      "dist/**/*"
     ]
   }
 }

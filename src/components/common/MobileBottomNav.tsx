@@ -10,6 +10,23 @@ import {
   Upload,
   FolderPlus,
   Sparkles,
+  FileText,
+  FileSpreadsheet,
+  Layers,
+  Presentation,
+  CheckSquare,
+  Palette,
+  Globe,
+  Film,
+  Compass,
+  PenTool,
+  BookOpen,
+  ListTodo,
+  Calendar,
+  FilePenLine,
+  Disc3,
+  Box,
+  AudioLines,
 } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
 import { useUploadStore } from '@/stores/uploadStore';
@@ -88,6 +105,10 @@ export function MobileBottomNav() {
               </div>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="center" className="w-56 mb-2">
+              <DropdownMenuItem onClick={() => navigate('/play')} className="gap-2.5 py-2.5">
+                <Disc3 className="h-4 w-4 text-fuchsia-500" />
+                <span className="font-medium">Open Master Play (Music)</span>
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => navigate('/ai')} className="gap-2.5 py-2.5">
                 <Sparkles className="h-4 w-4 text-purple-400" />
                 <span className="font-medium">Master AI Studio</span>

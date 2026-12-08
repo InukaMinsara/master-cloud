@@ -23,7 +23,6 @@ import {
   FileText,
   ChevronRight,
   ArrowRight,
-  Gift,
   Sparkles,
 } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
@@ -45,7 +44,7 @@ import { toast } from 'sonner';
 
 export function AppHeader() {
   const navigate = useNavigate();
-  const { theme, setTheme, setCommandPaletteOpen, setSmartCleanupModalOpen, setTopUpModalOpen } = useUIStore();
+  const { theme, setTheme, setCommandPaletteOpen, setSmartCleanupModalOpen } = useUIStore();
   const { searchQuery, setSearchQuery, categoryFilter, setCategoryFilter, setCurrentFolderId } = useFileStore();
   const { openPreview } = usePreviewStore();
   const { user, logout } = useAuthStore();
@@ -149,27 +148,22 @@ export function AppHeader() {
     if (e) e.preventDefault();
     if (!user?.email) return;
     const cleanEmail = user.email.trim().toLowerCase();
-    let token = user.id;
-    let accessToken = '';
-    try {
-      const sess = (await supabase.auth.getSession()).data.session;
-      if (sess?.access_token) accessToken = sess.access_token;
-    } catch {}
 
-    // 1. Direct background user switch for local daemon
     try {
+      const { getProtectedApiHeaders } = await import('@/security/MasterApiShield');
+      const headers = await getProtectedApiHeaders({ 'Content-Type': 'application/json' });
       fetch('http://127.0.0.1:8766/api/user/switch', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user: cleanEmail, accessToken, id: token }),
+        headers,
+        body: JSON.stringify({ user: cleanEmail, id: user.id }),
       }).catch(() => {});
     } catch {}
 
-    // 2. Deep link protocol activation
-    const deepLink = `mastercloud://auth?email=${encodeURIComponent(cleanEmail)}&token=${encodeURIComponent(token)}&accessToken=${encodeURIComponent(accessToken)}`;
+    // Never transmit access tokens or session secrets in custom protocol query URLs
+    const deepLink = `mastercloud://open-drive`;
     window.location.href = deepLink;
     toast.success('Connecting local Z: Drive...', {
-      description: `MASTER CLOUD (Z:) connected to ${cleanEmail}`,
+      description: `MASTER CLOUD (Z:) requested for ${cleanEmail}`,
     });
   };
 
@@ -435,20 +429,9 @@ export function AppHeader() {
           onClick={() => setSmartCleanupModalOpen(true)}
           className="hidden lg:flex items-center gap-1.5 rounded-xl border-border/80 h-9 text-xs"
         >
-          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+          <span className="h-2 w-2 rounded-full bg-emerald-500" />
           <span>Cleanup</span>
         </Button>
-
-        {/* Top Up +500GB Button */}
-        <button
-          onClick={() => setTopUpModalOpen(true)}
-          title="Earn +500 GB permanent cloud storage per social follow!"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-500/15 to-orange-500/15 hover:from-amber-500/25 hover:to-orange-500/25 text-amber-400 text-xs font-bold transition-all shadow-sm shadow-amber-500/10 cursor-pointer"
-        >
-          <Gift className="h-3.5 w-3.5 text-amber-400" />
-          <span>Top Up</span>
-          <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-[10px] text-amber-300 font-extrabold">+500GB</span>
-        </button>
 
         {/* Connect Z: Virtual Drive Button */}
         {user?.email && (

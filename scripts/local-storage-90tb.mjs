@@ -28,6 +28,7 @@ import os from 'os';
 import { spawn, spawnSync } from 'child_process';
 import { Worker } from 'worker_threads';
 import { fileURLToPath } from 'url';
+import { masterNetworkShield, masterApiShield } from '../server/security/index.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -663,22 +664,29 @@ function buildPropfindXml(reqPath, entries, usedBytes) {
 }
 
 // ── WebDAV HTTP Server ──────────────────────────────────────────────────────
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const method = req.method.toUpperCase();
-  const urlPath = decodeURIComponent(req.url.split('?')[0]);
+  let urlPath = '/';
+  try { urlPath = decodeURIComponent(req.url.split('?')[0]); } catch { res.writeHead(400); return res.end(); }
   const relPath = urlPath.replace(/^\/+|\/+$/g, '');
+
+  const cors = masterNetworkShield.enforceCorsAndPreflight(req, res, {
+    methods: 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK, POST',
+    headers: 'Content-Type, Depth, Destination, Overwrite, Authorization, X-MC-Capability, X-Requested-With, X-OC-Mtime',
+  });
+  if (cors.handled) return;
 
   res.setHeader('DAV', '1, 2');
   res.setHeader('Allow', 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK');
   res.setHeader('MS-Author-Via', 'DAV');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK, POST');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Depth, Destination, Overwrite, Authorization, X-OC-Mtime');
 
-  if (method === 'OPTIONS') {
-    res.writeHead(200, { 'Content-Length': '0' });
-    res.end();
-    return;
+  if (relPath === 'api/shutdown' || ['PUT', 'DELETE', 'MKCOL', 'MOVE', 'COPY'].includes(method)) {
+    const auth = await masterApiShield.verifyRequestAuth(req);
+    if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Zero Trust authorization required' }));
+      return;
+    }
   }
 
   // Telemetry endpoint
@@ -823,7 +831,7 @@ const server = http.createServer((req, res) => {
         if (fileEntry.cloudUrls && fileEntry.cloudUrls.length > 0) {
           streamCloudUrlsToResponse(fileEntry.cloudUrls, res, range);
         } else {
-          const localPath = path.join(STORAGE_DIR, fileKey);
+          const { fullPath: localPath } = masterApiShield.resolveContainedPath(STORAGE_DIR, fileKey, { allowRoot: false });
           if (fs.existsSync(localPath)) {
             fs.createReadStream(localPath, { start, end }).pipe(res);
           } else {
@@ -851,7 +859,7 @@ const server = http.createServer((req, res) => {
       if (fileEntry.cloudUrls && fileEntry.cloudUrls.length > 0) {
         streamCloudUrlsToResponse(fileEntry.cloudUrls, res);
       } else {
-        const localPath = path.join(STORAGE_DIR, fileKey);
+        const { fullPath: localPath } = masterApiShield.resolveContainedPath(STORAGE_DIR, fileKey, { allowRoot: false });
         if (fs.existsSync(localPath)) {
           fs.createReadStream(localPath).pipe(res);
         } else {
@@ -908,8 +916,8 @@ const server = http.createServer((req, res) => {
       return;
     }
 
-    // Large File Staging Path: Staged temporarily on disk, offloader deletes it immediately!
-    const localPath = path.join(STORAGE_DIR, relPath);
+    // Large File Staging Path: Contained inside STORAGE_DIR
+    const { fullPath: localPath } = masterApiShield.resolveContainedPath(STORAGE_DIR, relPath, { allowRoot: false });
     fs.promises.mkdir(path.dirname(localPath), { recursive: true }).then(() => {
       const ws = fs.createWriteStream(localPath);
       req.pipe(ws);
@@ -963,7 +971,7 @@ const server = http.createServer((req, res) => {
       }
       deleted = true;
     }
-    const localPath = path.join(STORAGE_DIR, relPath);
+    const { fullPath: localPath } = masterApiShield.resolveContainedPath(STORAGE_DIR, relPath, { allowRoot: false });
     if (fs.existsSync(localPath)) {
       fs.promises.rm(localPath, { recursive: true, force: true }).catch(() => {});
       deleted = true;
@@ -1183,7 +1191,9 @@ function registerStartupPersistence() {
 
   const vbsContent = [
     'Set WshShell = CreateObject("WScript.Shell")',
-    `WshShell.Run """${nodeExe}"" """ & "${__filename}"" --port=${PORT} --drive=${DRIVE_LETTER}", 0, False`,
+    'Set WshEnv = WshShell.Environment("Process")',
+    'WshEnv("ELECTRON_RUN_AS_NODE") = "1"',
+    `WshShell.Run """${nodeExe}"" ""${__filename}"" --port=${PORT} --drive=${DRIVE_LETTER}", 0, False`,
   ].join('\r\n') + '\r\n';
   fs.writeFileSync(vbsPath, vbsContent, 'utf8');
 

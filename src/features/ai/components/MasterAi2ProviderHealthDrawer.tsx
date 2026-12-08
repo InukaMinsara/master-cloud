@@ -66,6 +66,18 @@ export function MasterAi2ProviderHealthDrawer({ isOpen, onClose }: ProviderHealt
       maxContext: '131k tokens',
     },
     {
+      id: 'gemini',
+      name: 'Google Gemini Official Core',
+      tier: 'Google DeepMind',
+      description: 'Native 1M token context window, multimodal vision, and deep analytical reasoning',
+      status: providerStatus.gemini ? 'operational' : 'offline',
+      latencyMs: 210,
+      modelsCount: unifiedModels.filter((m) => m.provider === 'gemini').length || 7,
+      streaming: true,
+      visionSupport: true,
+      maxContext: '1M tokens',
+    },
+    {
       id: 'xkiro',
       name: 'Neural Reasoning Core (xKiro)',
       tier: 'Enterprise Engine',

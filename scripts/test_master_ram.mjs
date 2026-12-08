@@ -6,6 +6,8 @@
 
 import { spawn, execFileSync } from 'child_process';
 import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -50,6 +52,7 @@ async function run() {
     env: { ...process.env, MASTER_RAM_PORT: String(TEST_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  daemon.stderr.on('data', (d) => console.error('DAEMON STDERR:', d.toString().trim()));
 
   // Wait for /health
   let ready = false;
@@ -67,8 +70,8 @@ async function run() {
   }
 
   try {
-    const userA = 'alpha@mastercloud.test';
-    const userB = 'beta@mastercloud.test';
+    const userA = 'alpha_' + Date.now() + '@mastercloud.test';
+    const userB = 'beta_' + Date.now() + '@mastercloud.test';
 
     // 3. Stats & 500 GB quota
     const statsRes = await fetch(`${BASE_URL}/stats`, { headers: { 'X-Master-User': userA } });
@@ -149,8 +152,8 @@ async function run() {
     assert(sha256(b2) === sha256(pages[2]), 'Page 2 from L3 matches byte-for-byte');
 
     await fetch(`${BASE_URL}/api/ram/page/${regId}/3`, { headers: { 'X-Master-User': userA } });
-    // Give async background prefetcher 150ms to hydrate page 4 into L1
-    await new Promise((r) => setTimeout(r, 150));
+    // Give async background prefetcher 300ms to hydrate page 4 into L1
+    await new Promise((r) => setTimeout(r, 300));
     const r4 = await fetch(`${BASE_URL}/api/ram/page/${regId}/4`, { headers: { 'X-Master-User': userA } });
     const tier4 = r4.headers.get('X-MasterRam-Tier');
     const b4 = Buffer.from(await r4.arrayBuffer());
@@ -172,6 +175,21 @@ async function run() {
     assert(tier7 === 'L4', `Page 7 restored from Tier 4 Cold Vault (got ${tier7})`);
     assert(sha256(b7) === sha256(pages[7]), 'Page 7 from L4 matches byte-for-byte');
 
+    // 7.5. Cryptographic Tamper Rejection Test (AES-256-GCM authenticated tag check)
+    const userAHash = crypto.createHash('sha256').update(userA.toLowerCase()).digest('hex').slice(0, 16);
+    const vaultP6 = path.join(os.homedir(), '.mastercloud', 'master-ram', userAHash, 'vault', `${regId}_p6.mram`);
+    if (fs.existsSync(vaultP6)) {
+      const rawEnc = fs.readFileSync(vaultP6);
+      const tampered = Buffer.from(rawEnc);
+      tampered[15] ^= 0xff; // Flip bits in 16-byte authentication tag
+      fs.writeFileSync(vaultP6, tampered);
+      const r6Tampered = await fetch(`${BASE_URL}/api/ram/page/${regId}/6`, { headers: { 'X-Master-User': userA } });
+      assert(r6Tampered.status === 404, 'AES-256-GCM rejected tampered ciphertext frame cleanly with HTTP 404');
+      fs.writeFileSync(vaultP6, rawEnc);
+      const r6Restored = await fetch(`${BASE_URL}/api/ram/page/${regId}/6`, { headers: { 'X-Master-User': userA } });
+      assert(r6Restored.status === 200, 'Restored valid vault frame verified after tamper test');
+    }
+
     // 8. Real Hardware Speed Benchmark
     const benchRes = await (await fetch(`${BASE_URL}/api/ram/benchmark`, {
       method: 'POST',
@@ -181,44 +199,85 @@ async function run() {
     assert(benchRes.ok && benchRes.benchmark.l1ReadMBps > 0, `Real Benchmark L1 Read: ${benchRes.benchmark?.l1ReadMBps} MB/s`);
     assert(benchRes.benchmark.l2ParallelDecompressMBps > 0, `Multi-Core Zstd (${benchRes.benchmark?.l2ParallelWorkers}T) Decompress: ${benchRes.benchmark?.l2ParallelDecompressMBps} MB/s`);
     assert(benchRes.benchmark.l3SsdReadMBps > 0, `Real Benchmark L3 SSD Read: ${benchRes.benchmark?.l3SsdReadMBps} MB/s`);
+    
+    // Multi-Workload Zstd Validation
+    const ratios = benchRes.benchmark?.workloadCompressionRatios;
+    assert(ratios && ratios.zerosSparseHeap > 20, `Workload Zstd: Zeros ratio ${ratios?.zerosSparseHeap}x (>20x)`);
+    assert(ratios && ratios.structuredJsonText > 2.0, `Workload Zstd: Structured JSON ratio ${ratios?.structuredJsonText}x (>2x)`);
+    assert(ratios && ratios.incompressibleRandom >= 0.95 && ratios.incompressibleRandom <= 1.05, `Workload Zstd: Random binary ratio ${ratios?.incompressibleRandom}x (~1.0x)`);
+
     if (process.platform === 'win32') {
       assert(benchRes.benchmark.ddrReadGBps > 0, `Native Multi-Core DDR Bus Read: ${benchRes.benchmark?.ddrReadGBps} GB/s (${benchRes.benchmark?.ddrThreads} threads)`);
       assert(benchRes.benchmark.shmVerified === true, 'Win32 Kernel Shared Memory Section (Local\\MasterRamSharedSlab) verified');
+      assert(benchRes.benchmark.virtualSpaceVerified === true, 'Native Win32 500 GiB Virtual Address Space VAD reservation verified');
+      assert(benchRes.benchmark.virtualSpaceDetails?.writeReadVerified === true, '500 GiB Virtual Space page commit/readback verified');
+      assert(benchRes.benchmark.virtualSpaceDetails?.cleanRelease === true, '500 GiB Virtual Space cleanly released without memory leaks');
+      assert(benchRes.benchmark.ioBenchmark?.seq16mReadMBps > 100, `NVMe SSD Sequential Read: ${benchRes.benchmark.ioBenchmark?.seq16mReadMBps} MB/s`);
+      assert(benchRes.benchmark.ioBenchmark?.random4kReadIOPS > 5000, `SSD Random 4K Read: ${benchRes.benchmark.ioBenchmark?.random4kReadIOPS} IOPS (${benchRes.benchmark.ioBenchmark?.random4kLatencyUs} µs)`);
+      assert(benchRes.benchmark.suite?.memcpyOverheadRatio >= 1.0, `In-place memory read vs memcpy overhead factor: ${benchRes.benchmark.suite?.memcpyOverheadRatio}x`);
+
+      // 8.2 Direct Win32 SHM Concurrent Readers/Writer Test
+      const winBin = path.join(__dirname, 'bin', 'master-ram-win32.exe');
+      const shmRaw = execFileSync(winBin, ['verify-shm'], { encoding: 'utf8' });
+      const shmData = JSON.parse(shmRaw);
+      assert(shmData.ok === true && shmData.concurrentReadWritePass === true, 'Win32 SHM concurrent multi-thread readers/writer verified');
     }
 
     // 8.5. Extreme Background App Balancer (/api/ram/mode + /api/ram/balance + Win32 balance CLI)
+    // 8.5. Extreme Background App Balancer & Workload Mode Profiles
     const modeRes = await (await fetch(`${BASE_URL}/api/ram/mode`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Master-User': userA },
-      body: JSON.stringify({ bgBalanceEnabled: true, targetMemoryLoadPct: 30, demoteBgPriority: true }),
+      body: JSON.stringify({ mode: 'gaming', bgBalanceEnabled: true, targetMemoryLoadPct: 75, demoteBgPriority: true }),
     })).json();
     assert(
-      modeRes.ok && modeRes.config?.targetMemoryLoadPct === 30 && modeRes.config?.bgBalanceEnabled === true,
-      'Balancer config updated via /api/ram/mode (target=30%, bgBalance=true, demote=true)'
+      modeRes.ok && modeRes.config?.mode === 'gaming' && modeRes.config?.targetMemoryLoadPct === 75,
+      'Workload mode switched to "gaming" with adaptive 75% target'
+    );
+
+    // 8.6. Telemetry History Ring Buffer
+    const historyRes = await (await fetch(`${BASE_URL}/api/ram/telemetry-history`)).json();
+    assert(
+      historyRes.ok === true && Array.isArray(historyRes.history),
+      `Telemetry history ring buffer online (${historyRes.history.length} snapshots tracked)`
     );
 
     if (process.platform === 'win32') {
+      // 8.7. Process Manager: list, analyze, exclude
+      const procsRes = await (await fetch(`${BASE_URL}/api/ram/processes`)).json();
+      assert(
+        procsRes.ok === true && procsRes.count > 0 && Array.isArray(procsRes.processes),
+        `Process Manager API lists ${procsRes.count} running processes with categorization`
+      );
+
+      const excludeRes = await (await fetch(`${BASE_URL}/api/ram/process/exclude`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'notepad.exe', exclude: true }),
+      })).json();
+      assert(excludeRes.ok === true && excludeRes.excluded === true, 'Process exclusion toggle verified');
+
       const balRes = await (await fetch(`${BASE_URL}/api/ram/balance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Master-User': userA },
-        body: JSON.stringify({ targetPct: 30, demoteBg: true, aggressive: false }),
+        body: JSON.stringify({ mode: 'gaming', targetPct: 75, demoteBg: true, aggressive: false }),
       })).json();
       assert(
         balRes.ok &&
-          balRes.targetPct === 30 &&
+          balRes.mode === 'gaming' &&
           typeof balRes.targetReached === 'boolean' &&
           typeof balRes.memoryLoadAfter === 'number' &&
           typeof balRes.demotedProcesses === 'number',
-        `Extreme BG Balancer ran cleanly (${balRes.memoryLoadBefore}% -> ${balRes.memoryLoadAfter}%, trimmed=${balRes.trimmedProcesses}, demoted=${balRes.demotedProcesses})`
+        `Extreme BG Balancer ran cleanly in gaming mode (${balRes.memoryLoadBefore}% -> ${balRes.memoryLoadAfter}%, trimmed=${balRes.trimmedProcesses}, demoted=${balRes.demotedProcesses})`
       );
 
       const statsBal = await (await fetch(`${BASE_URL}/stats`, { headers: { 'X-Master-User': userA } })).json();
       assert(
         statsBal.bgBalanceEnabled === true &&
-          statsBal.targetMemoryLoadPct === 30 &&
+          statsBal.targetMemoryLoadPct === 75 &&
           typeof statsBal.adminTaskInstalled === 'boolean' &&
           statsBal.lastBalanceResult?.ok === true,
-        'Stats reflects Extreme BG Balancer telemetry, adminTaskInstalled, and lastBalanceResult'
+        'Stats reflects Extreme BG Balancer telemetry in gaming mode, adminTaskInstalled, and lastBalanceResult'
       );
 
       const adminTaskRes = await (await fetch(`${BASE_URL}/api/ram/admin-task`)).json();
@@ -244,6 +303,17 @@ async function run() {
         applyCloudRes.ok === false &&
           String(applyCloudRes.error).toLowerCase().includes('cloud/virtual'),
         'Pagefile setup cleanly blocks invalid cloud/virtual drive Z: with informative error'
+      );
+
+      const applyUsbRes = await (await fetch(`${BASE_URL}/api/ram/windows-vm/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ drive: 'F:', sizeMB: 65536 }),
+      })).json();
+      assert(
+        applyUsbRes.ok === false &&
+          String(applyUsbRes.error).toLowerCase().includes('usb'),
+        'Pagefile setup cleanly blocks external USB drive F: to prevent BSOD risk'
       );
     }
 

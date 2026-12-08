@@ -120,6 +120,7 @@ interface AiChatState {
   activeMetrics: AiTokenMetrics | null;
   providerStatus: {
     groq: boolean;
+    gemini: boolean;
     xkiro: boolean;
     pollinations: boolean;
     nvidia: boolean;
@@ -161,7 +162,31 @@ interface AiChatState {
   // Accessibility & Personalization
   uiPreferences: UiPreferences;
 
+  // Virtual AI Profiles & Coding Team state
+  activeProfile: 'fast' | 'coder' | 'extreme' | null;
+  profileSubModel: { fast?: string; coder?: string; extreme?: string };
+  isCodingTeamMode: boolean;
+  selectedCodingTeamModels: string[];
+  isMultiModelExtremeMode: boolean;
+
   // Actions
+  setActiveProfile: (profile: 'fast' | 'coder' | 'extreme' | null) => void;
+  setProfileSubModel: (profile: 'fast' | 'coder' | 'extreme', modelId: string | undefined) => void;
+  setCodingTeamMode: (enabled: boolean) => void;
+  toggleCodingTeamModel: (modelId: string) => void;
+  setMultiModelExtremeMode: (enabled: boolean) => void;
+  finalizeTeamAssistantMessage: (
+    msgId: string,
+    teamResponses: Array<{
+      modelId: string;
+      modelName: string;
+      content: string;
+      latencyMs?: number;
+      error?: string;
+    }>,
+    synthesized?: string,
+    profileUsed?: 'fast' | 'coder' | 'extreme'
+  ) => void;
   refreshProviderStatus: () => Promise<void>;
   fetchUnifiedModels: (force?: boolean) => Promise<void>;
   syncHistoryWithServer: () => Promise<void>;
@@ -196,7 +221,16 @@ interface AiChatState {
     fullText: string,
     modelUsed: string,
     metrics?: AiTokenMetrics,
-    webSearchResults?: WebSearchResult[]
+    webSearchResults?: WebSearchResult[],
+    profileUsed?: 'fast' | 'coder' | 'extreme' | null,
+    teamResponses?: Array<{
+      modelId: string;
+      modelName: string;
+      content: string;
+      latencyMs?: number;
+      error?: string;
+    }>,
+    synthesizedContent?: string
   ) => void;
   setAssistantError: (msgId: string, errorText: string) => void;
   setStreaming: (isStreaming: boolean, msgId?: string | null) => void;
@@ -298,6 +332,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
     activeMetrics: null,
     providerStatus: {
       groq: false,
+      gemini: false,
       xkiro: false,
       pollinations: true,
       nvidia: false,
@@ -344,6 +379,88 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
     // UI Preferences
     uiPreferences: initialUiPrefs,
 
+    // Virtual Profiles & Coding Team State
+    activeProfile: null,
+    profileSubModel: {},
+    isCodingTeamMode: false,
+    selectedCodingTeamModels: ['claude-3-5-sonnet-20241022', 'gemini-3.5-flash', 'openai/gpt-oss-120b'],
+    isMultiModelExtremeMode: false,
+
+    setActiveProfile: (profile: 'fast' | 'coder' | 'extreme' | null) => {
+      set({ activeProfile: profile });
+      if (profile) {
+        set({ selectedModelId: `profile:${profile}` });
+      }
+    },
+
+    setProfileSubModel: (profile: 'fast' | 'coder' | 'extreme', modelId: string | undefined) => {
+      set((state) => ({
+        profileSubModel: { ...state.profileSubModel, [profile]: modelId },
+      }));
+    },
+
+    setCodingTeamMode: (enabled: boolean) => {
+      set({ isCodingTeamMode: enabled });
+    },
+
+    toggleCodingTeamModel: (modelId: string) => {
+      set((state) => {
+        const current = [...state.selectedCodingTeamModels];
+        const idx = current.indexOf(modelId);
+        if (idx >= 0) {
+          if (current.length > 1) current.splice(idx, 1);
+        } else {
+          if (current.length < 4) current.push(modelId);
+        }
+        return { selectedCodingTeamModels: current };
+      });
+    },
+
+    setMultiModelExtremeMode: (enabled: boolean) => {
+      set({ isMultiModelExtremeMode: enabled });
+    },
+
+    finalizeTeamAssistantMessage: (
+      msgId: string,
+      teamResponses: Array<{
+        modelId: string;
+        modelName: string;
+        content: string;
+        latencyMs?: number;
+        error?: string;
+      }>,
+      synthesized?: string,
+      profileUsed?: 'fast' | 'coder' | 'extreme'
+    ) => {
+      set((state) => {
+        const next = state.conversations.map((c) => {
+          if (c.id === state.activeConversationId) {
+            const updated = c.messages.map((m) =>
+              m.id === msgId
+                ? {
+                    ...m,
+                    content: synthesized || teamResponses[0]?.content || '',
+                    teamResponses,
+                    synthesizedContent: synthesized,
+                    profileUsed: profileUsed ?? state.activeProfile,
+                    modelUsed: 'Coding Team (Claude + Gemini + GPT)',
+                    timestamp: Date.now(),
+                  }
+                : m
+            );
+            return { ...c, messages: updated, updatedAt: Date.now() };
+          }
+          return c;
+        });
+        persist(next, state.activeConversationId);
+        return {
+          conversations: next,
+          isStreaming: false,
+          streamingMessageId: null,
+        };
+      });
+    },
+
     refreshProviderStatus: async () => {
       try {
         const res = await fetch('/api/ai/status');
@@ -352,6 +469,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
           set({
             providerStatus: {
               groq: Boolean(data?.groq?.available),
+              gemini: Boolean(data?.gemini?.available),
               xkiro: Boolean(data?.xkiro?.available),
               pollinations: Boolean(data?.pollinations?.available),
               nvidia: Boolean(data?.nvidia?.available),
@@ -375,7 +493,8 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
         if (models && models.length > 0) {
           set({ unifiedModels: models });
           const current = get().selectedModelId;
-          const isInvalid = current === 'llama-3.3-70b-versatile' || !models.some((m) => m.id === current);
+          const isVirtual = current.startsWith('profile:') || current === 'auto';
+          const isInvalid = !isVirtual && (current === 'llama-3.3-70b-versatile' || !models.some((m) => m.id === current));
           if (isInvalid) {
             const def = models.find((m) => m.id === DEFAULT_GROQ_MODEL) || models.find((m) => m.isDefault) || models[0];
             if (def) {
@@ -649,7 +768,15 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
     },
 
     setSelectedModelId: (modelId: string) => {
-      set({ selectedModelId: modelId });
+      if (modelId === 'profile:fast') {
+        set({ selectedModelId: modelId, activeProfile: 'fast' });
+      } else if (modelId === 'profile:coder') {
+        set({ selectedModelId: modelId, activeProfile: 'coder' });
+      } else if (modelId === 'profile:extreme') {
+        set({ selectedModelId: modelId, activeProfile: 'extreme' });
+      } else {
+        set({ selectedModelId: modelId, activeProfile: null });
+      }
     },
 
     setChatMode: (mode: ChatMode) => {
@@ -813,7 +940,16 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
       fullText: string,
       modelUsed: string,
       metrics?: AiTokenMetrics,
-      webSearchResults?: WebSearchResult[]
+      webSearchResults?: WebSearchResult[],
+      profileUsed?: 'fast' | 'coder' | 'extreme' | null,
+      teamResponses?: Array<{
+        modelId: string;
+        modelName: string;
+        content: string;
+        latencyMs?: number;
+        error?: string;
+      }>,
+      synthesizedContent?: string
     ) => {
       set((state) => {
         const next = state.conversations.map((c) => {
@@ -824,6 +960,9 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
                     ...m,
                     content: fullText,
                     modelUsed,
+                    profileUsed: profileUsed ?? state.activeProfile,
+                    teamResponses,
+                    synthesizedContent,
                     metrics: metrics || m.metrics,
                     webSearchResults: webSearchResults || m.webSearchResults,
                     timestamp: Date.now(),

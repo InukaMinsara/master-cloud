@@ -111,7 +111,7 @@ export function PublicSharePage() {
             setIsLoadingMedia(false);
             return;
           }
-          const blob = await TelegramCloudService.downloadFile(f.storage_path);
+          const blob = await TelegramCloudService.downloadFile(f.storage_path, token);
           if (blob && active) {
             const objectUrl = URL.createObjectURL(blob);
             setMediaUrl(objectUrl);
@@ -148,7 +148,14 @@ export function PublicSharePage() {
 
       if (active) {
         setIsLoadingMedia(false);
-        const fallbackMirror = directMirrorUrl || (f.name.toLowerCase().includes('avatar') ? 'https://litter.catbox.moe/4737yx.mp4' : (f.name.toLowerCase().includes('2000') || f.name.toLowerCase().includes('chart')) ? 'https://litter.catbox.moe/300fyj.mp4' : null);
+        const fallbackMirror =
+          f.storage_path.startsWith('http://') || f.storage_path.startsWith('https://')
+            ? f.storage_path
+            : f.name.toLowerCase().includes('avatar')
+              ? 'https://litter.catbox.moe/4737yx.mp4'
+              : (f.name.toLowerCase().includes('2000') || f.name.toLowerCase().includes('chart'))
+                ? 'https://litter.catbox.moe/300fyj.mp4'
+                : null;
         if (fallbackMirror) {
           setMediaUrl(TelegramCloudService.toProxiedStreamUrl(fallbackMirror));
         } else {
@@ -164,10 +171,53 @@ export function PublicSharePage() {
     };
   }, [linkData, isUnlocked]);
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!linkData) return;
-    if (linkData.link.password_hash === btoa(password)) {
+
+    // 1. Prefer server-side verification endpoint when available
+    try {
+      const res = await fetch('/api/shares/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: linkData.link.token, password }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.ok) {
+          if (data.share?.item_metadata) {
+            setLinkData((prev) =>
+              prev ? { ...prev, item: data.share.item_metadata } : prev
+            );
+          }
+          setIsUnlocked(true);
+          toast.success('Access unlocked');
+          return;
+        }
+        toast.error(data?.error || 'Incorrect password');
+        return;
+      }
+    } catch {
+      // Fallback to client verifier for offline static share links
+    }
+
+    const stored = linkData.link.password_hash || '';
+    let verified = false;
+    if (stored.startsWith('mc_sha256$') && typeof crypto !== 'undefined' && crypto.subtle) {
+      const parts = stored.split('$');
+      if (parts.length === 3) {
+        const digestBuf = await crypto.subtle.digest(
+          'SHA-256',
+          new TextEncoder().encode(`${parts[1]}:${password}`)
+        );
+        const computed = Array.from(new Uint8Array(digestBuf), (b) => b.toString(16).padStart(2, '0')).join('');
+        verified = computed === parts[2];
+      }
+    } else if (stored) {
+      verified = stored === btoa(password);
+    }
+
+    if (verified) {
       setIsUnlocked(true);
       toast.success('Access unlocked');
     } else {

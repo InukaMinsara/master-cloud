@@ -51,6 +51,9 @@ import { MasterAiModal } from './panels/MasterAiModal';
 import { PlaybackAnalyticsModal } from './panels/PlaybackAnalyticsModal';
 import { MediaOrganizerModal } from './panels/MediaOrganizerModal';
 import { QualityBoostModal } from './panels/QualityBoostModal';
+import { MediaInspectorModal } from './panels/MediaInspectorModal';
+import { MediaConverterModal } from './panels/MediaConverterModal';
+import { Info, RefreshCw, Tv } from 'lucide-react';
 import { toast } from 'sonner';
 
 // ---------------------------------------------------------------------------
@@ -77,7 +80,7 @@ function getResolutionBadge(width?: number, height?: number): string | null {
   return `${width}×${height}`;
 }
 
-const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4] as const;
 const CONTROLS_HIDE_DELAY = 3000;
 
 // ---------------------------------------------------------------------------
@@ -122,6 +125,12 @@ export function VideoPlayer() {
   const bookmarks = useVideoPlayerStore((s) => s.bookmarks);
   const abRepeat = useVideoPlayerStore((s) => s.abRepeat);
   const detectedScenes = useVideoPlayerStore((s) => s.detectedScenes);
+  const isTheaterMode = useVideoPlayerStore((s) => s.isTheaterMode);
+  const skipStep = useVideoPlayerStore((s) => s.skipStep);
+  const preservesPitch = useVideoPlayerStore((s) => s.preservesPitch);
+  const resumePrompt = useVideoPlayerStore((s) => s.resumePrompt);
+  const currentHlsLevel = useVideoPlayerStore((s) => s.currentHlsLevel);
+  const hlsLevels = useVideoPlayerStore((s) => s.hlsLevels);
 
   // ---- Stable Action Selectors --------------------------------------------
   const loadVideo = useVideoPlayerStore((s) => s.loadVideo);
@@ -148,6 +157,16 @@ export function VideoPlayer() {
   const playNext = useVideoPlayerStore((s) => s.playNext);
   const playPrevious = useVideoPlayerStore((s) => s.playPrevious);
   const toggleAmbilight = useVideoPlayerStore((s) => s.toggleAmbilight);
+  const setSkipStep = useVideoPlayerStore((s) => s.setSkipStep);
+  const toggleTheaterMode = useVideoPlayerStore((s) => s.toggleTheaterMode);
+  const dismissResumePrompt = useVideoPlayerStore((s) => s.dismissResumePrompt);
+  const acceptResumePrompt = useVideoPlayerStore((s) => s.acceptResumePrompt);
+  const setHlsLevels = useVideoPlayerStore((s) => s.setHlsLevels);
+  const setHlsLevel = useVideoPlayerStore((s) => s.setHlsLevel);
+
+  // ---- Mobile Touch Feedback ----------------------------------------------
+  const [touchFeedback, setTouchFeedback] = useState<{ side: 'left' | 'right'; text: string } | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number }>({ time: 0, x: 0 });
 
   // ---- Codec compatibility pre-check --------------------------------------
   useEffect(() => {
@@ -185,6 +204,18 @@ export function VideoPlayer() {
 
       hls.loadSource(videoSrc);
       hls.attachMedia(video);
+
+      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+        if (data.levels && data.levels.length > 0) {
+          const levels = data.levels.map((lvl, idx) => ({
+            id: idx,
+            height: lvl.height,
+            bitrate: lvl.bitrate,
+            label: `${lvl.height}p (${Math.round(lvl.bitrate / 1000)}kbps)`,
+          }));
+          setHlsLevels(levels);
+        }
+      });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (data.fatal) {
@@ -577,7 +608,14 @@ export function VideoPlayer() {
     const video = videoRef.current;
     if (!video) return;
     video.playbackRate = playbackSpeed;
-  }, [playbackSpeed]);
+    (video as any).preservesPitch = preservesPitch;
+  }, [playbackSpeed, preservesPitch]);
+
+  useEffect(() => {
+    if (hlsInstanceRef.current && currentHlsLevel !== undefined) {
+      hlsInstanceRef.current.currentLevel = currentHlsLevel;
+    }
+  }, [currentHlsLevel]);
 
   // ---- Keyboard shortcuts -------------------------------------------------
   const handleKeyDown = useCallback(
@@ -586,6 +624,14 @@ export function VideoPlayer() {
 
       const key = e.key;
       let handled = true;
+
+      // Alt+T: Theater Mode
+      if (e.altKey && (key === 't' || key === 'T')) {
+        toggleTheaterMode();
+        toast.info(!isTheaterMode ? 'Theater Mode Enabled' : 'Standard Mode');
+        e.preventDefault();
+        return;
+      }
 
       switch (key) {
         case ' ':
@@ -596,12 +642,12 @@ export function VideoPlayer() {
         case 'ArrowLeft':
         case 'j':
         case 'J':
-          seekRelative(-10);
+          seekRelative(-skipStep);
           break;
         case 'ArrowRight':
         case 'l':
         case 'L':
-          seekRelative(10);
+          seekRelative(skipStep);
           break;
         case 'ArrowUp':
           changeVolume(volume + 0.1);
@@ -692,17 +738,29 @@ export function VideoPlayer() {
           break;
         case '.':
         case '>': {
-          const idx = PLAYBACK_SPEEDS.indexOf(playbackSpeed as (typeof PLAYBACK_SPEEDS)[number]);
-          if (idx < PLAYBACK_SPEEDS.length - 1) {
-            changePlaybackSpeed(PLAYBACK_SPEEDS[idx + 1]);
+          if (e.shiftKey || key === '>') {
+            const idx = PLAYBACK_SPEEDS.indexOf(playbackSpeed as (typeof PLAYBACK_SPEEDS)[number]);
+            if (idx < PLAYBACK_SPEEDS.length - 1) {
+              changePlaybackSpeed(PLAYBACK_SPEEDS[idx + 1]);
+            }
+          } else {
+            // Feature 19: Step forward 1 frame (~1/30s)
+            seekRelative(1 / 30);
+            toast.info('Step Frame (+1/30s)');
           }
           break;
         }
         case ',':
         case '<': {
-          const idx = PLAYBACK_SPEEDS.indexOf(playbackSpeed as (typeof PLAYBACK_SPEEDS)[number]);
-          if (idx > 0) {
-            changePlaybackSpeed(PLAYBACK_SPEEDS[idx - 1]);
+          if (e.shiftKey || key === '<') {
+            const idx = PLAYBACK_SPEEDS.indexOf(playbackSpeed as (typeof PLAYBACK_SPEEDS)[number]);
+            if (idx > 0) {
+              changePlaybackSpeed(PLAYBACK_SPEEDS[idx - 1]);
+            }
+          } else {
+            // Feature 19: Step backward 1 frame (~1/30s)
+            seekRelative(-1 / 30);
+            toast.info('Step Frame (-1/30s)');
           }
           break;
         }
@@ -789,6 +847,37 @@ export function VideoPlayer() {
     [loadVideo],
   );
 
+  // Feature 30: Responsive Mobile Touch Controls (double-tap to seek, ripple visual)
+  const handleTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if ((e.target as HTMLElement).closest('[data-controls]')) return;
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      const now = performance.now();
+      const delta = now - lastTapRef.current.time;
+      const dist = Math.abs(touch.clientX - lastTapRef.current.x);
+
+      if (delta < 320 && dist < 50) {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (rect) {
+          const isLeft = touch.clientX < rect.left + rect.width / 2;
+          if (isLeft) {
+            seekRelative(-skipStep);
+            setTouchFeedback({ side: 'left', text: `-${skipStep}s` });
+          } else {
+            seekRelative(skipStep);
+            setTouchFeedback({ side: 'right', text: `+${skipStep}s` });
+          }
+          setTimeout(() => setTouchFeedback(null), 600);
+        }
+        lastTapRef.current = { time: 0, x: 0 };
+      } else {
+        lastTapRef.current = { time: now, x: touch.clientX };
+      }
+    },
+    [seekRelative, skipStep],
+  );
+
   // ---- Volume icon helper -------------------------------------------------
   const VolumeIcon = isMuted || volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
 
@@ -824,10 +913,11 @@ export function VideoPlayer() {
       ref={containerRef}
       className={`relative w-full h-full bg-black rounded-2xl overflow-hidden outline-none group select-none ${
         !isControlsVisible && isPlaying ? 'cursor-none' : ''
-      }`}
+      } ${isTheaterMode ? 'shadow-2xl' : ''}`}
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onMouseMove={showControls}
+      onTouchEnd={handleTouchEnd}
       onDragEnter={handlePlayerDragEnter}
       onDragOver={handlePlayerDragOver}
       onDragLeave={handlePlayerDragLeave}
@@ -894,6 +984,44 @@ export function VideoPlayer() {
 
       {/* ---- Dynamic Ambient Screen Glow (Ambilight) ---- */}
       <AmbilightGlow videoRef={videoRef} />
+
+      {/* ---- Feature 22: Resume Playback Checkpoint Banner ---- */}
+      {resumePrompt?.show && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-neutral-900/95 border border-cyan-500/50 backdrop-blur-md shadow-2xl animate-in fade-in slide-in-from-top-4">
+          <span className="text-xs text-white">
+            Resume playback from <strong className="text-cyan-400 font-mono">{formatTime(resumePrompt.time)}</strong>?
+          </span>
+          <button
+            onClick={() => {
+              if (videoRef.current) {
+                videoRef.current.currentTime = resumePrompt.time;
+              }
+              acceptResumePrompt();
+              toast.success(`Resumed playback at ${formatTime(resumePrompt.time)}`);
+            }}
+            className="px-3 py-1 bg-cyan-500 hover:bg-cyan-400 text-black text-xs font-bold rounded-lg transition-colors shadow-sm"
+          >
+            Resume
+          </button>
+          <button
+            onClick={dismissResumePrompt}
+            className="px-2 py-1 text-xs text-neutral-400 hover:text-white transition-colors"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* ---- Feature 30: Touch Skip Ripple Indicator ---- */}
+      {touchFeedback && (
+        <div
+          className={`absolute top-1/2 -translate-y-1/2 z-30 pointer-events-none flex flex-col items-center justify-center w-20 h-20 rounded-full bg-cyan-500/30 border border-cyan-400/50 backdrop-blur-sm animate-ping ${
+            touchFeedback.side === 'left' ? 'left-12' : 'right-12'
+          }`}
+        >
+          <span className="text-sm font-bold text-white">{touchFeedback.text}</span>
+        </div>
+      )}
 
       {/* ---- Video Element (handles both video and audio playback) ---- */}
       <video
@@ -998,7 +1126,7 @@ export function VideoPlayer() {
           isControlsVisible ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        <div className="flex items-center gap-2 max-w-[70%] pointer-events-auto">
+        <div className="flex items-center gap-2 max-w-[55%] pointer-events-auto">
           {isAudioOnly ? (
             <div className="p-1.5 rounded-lg bg-purple-500/20 text-purple-300 border border-purple-500/30">
               <Music className="w-4 h-4" />
@@ -1016,6 +1144,37 @@ export function VideoPlayer() {
               MUSIC
             </span>
           )}
+        </div>
+
+        {/* Feature 4, 11, 27 Top Quick Access Actions */}
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            onClick={() => setActivePanel('inspector')}
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition-colors backdrop-blur-md"
+            title="Inspect Format, Codecs & Metadata (Feature 4)"
+          >
+            <Info className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="hidden sm:inline">Inspect</span>
+          </button>
+          <button
+            onClick={() => setActivePanel('converter')}
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/30 transition-colors backdrop-blur-md"
+            title="Local Transcoder & Conversion Fallback (Features 11-15)"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-purple-400" />
+            <span className="hidden sm:inline">Transcode</span>
+          </button>
+          <button
+            onClick={toggleTheaterMode}
+            className={`p-1.5 rounded-lg border transition-colors backdrop-blur-md ${
+              isTheaterMode
+                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                : 'bg-white/10 hover:bg-white/20 text-white border-white/10'
+            }`}
+            title="Theater Mode (Alt+T) [Feature 27]"
+          >
+            <Tv className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
@@ -1048,12 +1207,12 @@ export function VideoPlayer() {
                 </button>
               )}
 
-              {/* Rewind 10s */}
+              {/* Rewind */}
               <button
-                onClick={() => seekRelative(-10)}
+                onClick={() => seekRelative(-skipStep)}
                 className="p-1.5 sm:p-2 rounded-xl hover:bg-white/10 text-white/80 hover:text-white transition-all"
-                title="Rewind 10s (← / J)"
-                aria-label="Rewind 10 seconds"
+                title={`Rewind ${skipStep}s (← / J)`}
+                aria-label={`Rewind ${skipStep} seconds`}
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -1072,14 +1231,28 @@ export function VideoPlayer() {
                 )}
               </button>
 
-              {/* Forward 10s */}
+              {/* Forward */}
               <button
-                onClick={() => seekRelative(10)}
+                onClick={() => seekRelative(skipStep)}
                 className="p-1.5 sm:p-2 rounded-xl hover:bg-white/10 text-white/80 hover:text-white transition-all"
-                title="Forward 10s (→ / L)"
-                aria-label="Forward 10 seconds"
+                title={`Forward ${skipStep}s (→ / L)`}
+                aria-label={`Forward ${skipStep} seconds`}
               >
                 <SkipForward className="w-4 h-4" />
+              </button>
+
+              {/* Feature 18: Custom Skip Controls Step Selector */}
+              <button
+                onClick={() => {
+                  const steps = [5, 10, 15, 30];
+                  const nextIdx = (steps.indexOf(skipStep) + 1) % steps.length;
+                  setSkipStep(steps[nextIdx]);
+                  toast.info(`Skip Interval: ${steps[nextIdx]}s`);
+                }}
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-white/10 hover:bg-white/20 text-white/90 border border-white/10 transition-colors"
+                title="Change Skip Interval (5s, 10s, 15s, 30s) [Feature 18]"
+              >
+                ±{skipStep}s
               </button>
 
               {/* Next in Queue */}
@@ -1387,6 +1560,41 @@ export function VideoPlayer() {
                 )}
               </div>
 
+              {/* Feature 9: HLS Adaptive Quality Selector */}
+              {hlsLevels.length > 0 && (
+                <select
+                  value={currentHlsLevel}
+                  onChange={(e) => {
+                    const lvl = Number(e.target.value);
+                    setHlsLevel(lvl);
+                    toast.info(lvl === -1 ? 'Quality: Auto (Adaptive)' : `Quality: ${hlsLevels[lvl]?.label}`);
+                  }}
+                  className="bg-black/80 text-white text-[10px] font-mono px-2 py-1 rounded-lg border border-white/20 outline-none cursor-pointer"
+                  title="HLS Adaptive Quality Switching (Feature 9)"
+                >
+                  <option value={-1}>Auto (Adaptive)</option>
+                  {hlsLevels.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Theater Mode */}
+              <button
+                onClick={toggleTheaterMode}
+                className={`p-1.5 sm:p-2 rounded-xl transition-all ${
+                  isTheaterMode
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                    : 'text-white/80 hover:bg-white/10 hover:text-white'
+                }`}
+                title="Theater Mode (Alt+T) [Feature 27]"
+                aria-label="Theater mode"
+              >
+                <Tv className="w-4 h-4" />
+              </button>
+
               {/* Picture-in-Picture / Mini Player */}
               <button
                 onClick={togglePictureInPicture}
@@ -1427,6 +1635,19 @@ export function VideoPlayer() {
       {activePanel === 'analytics' && <PlaybackAnalyticsModal />}
       {activePanel === 'organizer' && <MediaOrganizerModal />}
       {activePanel === 'quality' && <QualityBoostModal />}
+      {activePanel === 'inspector' && (
+        <MediaInspectorModal
+          isOpen={true}
+          onClose={() => setActivePanel('none')}
+          onOpenConverter={() => setActivePanel('converter')}
+        />
+      )}
+      {activePanel === 'converter' && (
+        <MediaConverterModal
+          isOpen={true}
+          onClose={() => setActivePanel('none')}
+        />
+      )}
 
       {/* ---- Feature 6: In-App Mini Player ---- */}
       <MiniPlayer videoRef={videoRef} />

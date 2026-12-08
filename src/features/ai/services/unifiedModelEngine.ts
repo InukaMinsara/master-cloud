@@ -12,6 +12,7 @@ import { UnifiedChatModel, AiTokenMetrics, WebSearchResult, GenerationParameters
 import { ContextManager } from './contextManager';
 import { resolveModelFamily } from '../components/ModelFamilyLogo';
 import { ModelCapabilityService } from './modelCapabilityService';
+import { computeCacheService } from '@/services/compute/computeCacheService';
 
 export interface UnifiedStreamOptions {
   model: string;
@@ -19,6 +20,7 @@ export interface UnifiedStreamOptions {
   signal?: AbortSignal;
   webSearch?: boolean;
   failover?: boolean;
+  useSemanticCache?: boolean;
   generationParameters?: GenerationParameters;
   onChunk?: (chunk: string, accumulated: string) => void;
   onMetrics?: (metrics: AiTokenMetrics) => void;
@@ -240,6 +242,51 @@ class UnifiedModelEngine {
     const targetModel = this.cachedModels.find((m) => m.id === options.model);
     const targetProvider = targetModel?.provider;
 
+    // L0 32x Semantic Cache check (strictly for single-turn plain-text non-time-sensitive queries)
+    const userMessages = options.messages.filter((m) => m.role === 'user');
+    const singleUserText =
+      userMessages.length === 1 &&
+      typeof userMessages[0]?.content === 'string' &&
+      !options.messages.some((m) => Array.isArray(m.content))
+        ? userMessages[0].content.trim()
+        : '';
+    const isTimeSensitive = /\b(today|now|latest|current|weather|price|news|score|202[5-9])\b/i.test(
+      singleUserText
+    );
+    const cacheEligible =
+      options.useSemanticCache !== false &&
+      !options.webSearch &&
+      singleUserText.length >= 12 &&
+      singleUserText.length <= 2000 &&
+      !isTimeSensitive;
+
+    if (cacheEligible) {
+      const hit = computeCacheService.lookupSemanticCache(singleUserText, 0.91);
+      if (
+        hit.hit &&
+        hit.entry &&
+        (options.model === 'auto' || hit.entry.modelUsed === options.model)
+      ) {
+        const cachedText = hit.entry.response;
+        const approxTokens = Math.max(1, Math.ceil(cachedText.length / 3.8));
+        const cachedMetrics: AiTokenMetrics = {
+          completionTokens: approxTokens,
+          totalTokens: approxTokens,
+          tokensPerSec: Math.round(approxTokens / Math.max(0.001, hit.latencyMs / 1000)),
+          latencyMs: hit.latencyMs,
+          firstTokenMs: hit.latencyMs,
+        };
+        options.onAutoModelSelected?.(`${hit.entry.modelUsed} (L0 Cache)`);
+        options.onChunk?.(cachedText, cachedText);
+        options.onMetrics?.(cachedMetrics);
+        return {
+          text: cachedText,
+          modelUsed: `${hit.entry.modelUsed} · L0 Cache`,
+          metrics: cachedMetrics,
+        };
+      }
+    }
+
     let res = await fetch('/api/ai/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -251,9 +298,9 @@ class UnifiedModelEngine {
         max_tokens: options.generationParameters?.maxTokens || safeMaxTokens,
         temperature: options.generationParameters?.temperature,
         top_p: options.generationParameters?.topP,
-        frequency_penalty: options.generationParameters?.frequencyPenalty,
-        presence_penalty: options.generationParameters?.presencePenalty,
-        seed: options.generationParameters?.seed,
+        frequency_penalty: options.generationParameters?.frequencyPenalty ? options.generationParameters.frequencyPenalty : undefined,
+        presence_penalty: options.generationParameters?.presencePenalty ? options.generationParameters.presencePenalty : undefined,
+        seed: options.generationParameters?.seed ?? undefined,
         stop: options.generationParameters?.stopSequences,
         stream: options.generationParameters?.stream !== false,
         failover: Boolean(options.failover),
@@ -319,8 +366,52 @@ class UnifiedModelEngine {
         );
       }
     } else if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `Inference request failed (HTTP ${res.status})`);
+      // Auto-failover client shield before giving up
+      try {
+        const failoverRes = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: options.signal,
+          body: JSON.stringify({
+            model: 'openai/gpt-oss-120b',
+            messages: options.messages.filter((m) => m.role === 'user' || m.role === 'system'),
+            stream: options.generationParameters?.stream !== false,
+            failover: true,
+          }),
+        });
+        if (failoverRes.ok) {
+          options.onFailoverNotification?.('openai/gpt-oss-120b', 'groq');
+          res = failoverRes;
+        }
+      } catch {}
+    }
+
+    if (!res.ok) {
+      let rawMsg = '';
+      try {
+        const text = await res.text();
+        try {
+          const err = JSON.parse(text);
+          rawMsg = Array.isArray(err)
+            ? (err[0]?.error?.message || err[0]?.message)
+            : (err?.error?.message || err?.message || (typeof err?.error === 'string' ? err.error : ''));
+        } catch {
+          rawMsg = text.slice(0, 200);
+        }
+      } catch {}
+
+      if (!rawMsg) {
+        if (res.status === 400) {
+          rawMsg = 'Upstream provider rejected the request format (HTTP 400). Please click Retry Request to route via the resilient failover engine.';
+        } else if (res.status === 429) {
+          rawMsg = 'Upstream provider rate limit reached (HTTP 429). Please wait a few seconds and click Retry.';
+        } else if (res.status === 404) {
+          rawMsg = `Model ${options.model} is not currently hosted by the upstream provider. Please select another model.`;
+        } else {
+          rawMsg = `Inference request failed (HTTP ${res.status})`;
+        }
+      }
+      throw new Error(rawMsg);
     }
 
     if (!res.body) {
@@ -385,6 +476,15 @@ class UnifiedModelEngine {
       latencyMs: Math.round(performance.now() - startTime),
       firstTokenMs: firstTokenTime ? Math.round(firstTokenTime - startTime) : undefined,
     };
+
+    if (cacheEligible && accumulated.trim().length > 0 && !options.signal?.aborted) {
+      computeCacheService.storeSemanticCache(
+        singleUserText,
+        accumulated,
+        options.model,
+        'MASTER_AI_STREAM'
+      );
+    }
 
     return {
       text: accumulated,

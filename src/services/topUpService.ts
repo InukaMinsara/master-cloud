@@ -156,10 +156,10 @@ class TopUpService {
     return FREE_TEN_TB_BYTES + this.getBonusBytes();
   }
 
-  // Get API automation configurations
+  // Get API automation configurations (never read or persist server API keys in client bundles/localStorage)
   getApiConfig(): TopUpApiConfig {
     const defaults: TopUpApiConfig = {
-      youtubeApiKey: (import.meta.env.VITE_YOUTUBE_API_KEY as string) || '',
+      youtubeApiKey: '',
       youtubeChannelId: (import.meta.env.VITE_YOUTUBE_CHANNEL_ID as string) || '',
       youtubeChannelId2: '',
       googleOAuthClientId: '',
@@ -169,13 +169,13 @@ class TopUpService {
       requireLiveApi: true,
       requireSecretCode: true,
       secretCodes: {
-        youtube: 'MC-YTB-1',
-        youtube_2: 'MC-YTB-2',
-        telegram: 'MC-TG-VIP',
-        tiktok: 'MC-TIK-77',
-        facebook: 'MC-FB-88',
-        instagram: 'MC-IG-99',
-        twitter: 'MC-X-500',
+        youtube: '',
+        youtube_2: '',
+        telegram: '',
+        tiktok: '',
+        facebook: '',
+        instagram: '',
+        twitter: '',
       },
     };
 
@@ -186,25 +186,33 @@ class TopUpService {
       const parsed = JSON.parse(saved);
       return {
         ...defaults,
-        ...parsed,
-        youtubeApiKey: parsed.youtubeApiKey || defaults.youtubeApiKey,
-        secretCodes: { ...defaults.secretCodes, ...(parsed.secretCodes || {}) },
+        intentVerifySeconds: parsed.intentVerifySeconds || defaults.intentVerifySeconds,
+        requireLiveApi: parsed.requireLiveApi ?? defaults.requireLiveApi,
+        requireSecretCode: parsed.requireSecretCode ?? defaults.requireSecretCode,
+        youtubeChannelId: parsed.youtubeChannelId || defaults.youtubeChannelId,
+        youtubeChannelId2: parsed.youtubeChannelId2 || defaults.youtubeChannelId2,
+        googleOAuthClientId: parsed.googleOAuthClientId || defaults.googleOAuthClientId,
+        telegramChannelId: parsed.telegramChannelId || defaults.telegramChannelId,
       };
     } catch {
       return defaults;
     }
   }
 
-  // Update API configuration
+  // Update API configuration (strips secret credentials before localStorage persistence)
   updateApiConfig(config: Partial<TopUpApiConfig>): void {
     if (typeof localStorage === 'undefined') return;
     const current = this.getApiConfig();
-    const updated = {
+    const sanitized: TopUpApiConfig = {
       ...current,
       ...config,
-      secretCodes: { ...current.secretCodes, ...(config.secretCodes || {}) },
+      youtubeApiKey: '',
+      telegramBotToken: '',
+      secretCodes: {
+        youtube: '', youtube_2: '', telegram: '', tiktok: '', facebook: '', instagram: '', twitter: '',
+      },
     };
-    localStorage.setItem(this.STORAGE_KEY_API_CONFIG, JSON.stringify(updated));
+    localStorage.setItem(this.STORAGE_KEY_API_CONFIG, JSON.stringify(sanitized));
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('mc_topup_updated'));
     }

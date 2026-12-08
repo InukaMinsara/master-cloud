@@ -1,5 +1,6 @@
 import React from 'react';
-import { Film, Upload, FileVideo, Music, Disc3, Info, Keyboard, X, HardDrive, Sparkles, BarChart3, FolderSync, Brain } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowLeft, LayoutDashboard, Film, Upload, FileVideo, Music, Disc3, Info, Keyboard, X, HardDrive, Sparkles, BarChart3, FolderSync, Brain, RefreshCw } from 'lucide-react';
 import { useVideoPlayerStore } from '@/stores/videoPlayerStore';
 import { VideoPlayer } from '@/components/video-player/VideoPlayer';
 import { VideoDropZone } from '@/components/video-player/VideoDropZone';
@@ -8,6 +9,8 @@ import { PlaybackAnalyticsModal } from '@/components/video-player/panels/Playbac
 import { MediaOrganizerModal } from '@/components/video-player/panels/MediaOrganizerModal';
 import { MasterAiModal } from '@/components/video-player/panels/MasterAiModal';
 import { QualityBoostModal } from '@/components/video-player/panels/QualityBoostModal';
+import { MediaInspectorModal } from '@/components/video-player/panels/MediaInspectorModal';
+import { MediaConverterModal } from '@/components/video-player/panels/MediaConverterModal';
 import { formatBytes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 
@@ -15,22 +18,33 @@ const SUPPORTED_FORMATS = [
   { ext: 'MP4', note: 'H.264 / AAC / AV1 Video', isAudio: false },
   { ext: 'WebM', note: 'VP8 / VP9 / Opus Video', isAudio: false },
   { ext: 'MKV', note: 'Matroska Video Container', isAudio: false },
-  { ext: 'MP3', note: 'MPEG-1/2 Audio Layer III', isAudio: true },
+  { ext: 'MOV', note: 'Apple QuickTime Container', isAudio: false },
+  { ext: 'AVI', note: 'Audio Video Interleaved', isAudio: false },
+  { ext: 'MPEG', note: 'MPEG-1/2 Program Stream', isAudio: false },
+  { ext: 'TS/M2TS', note: 'MPEG Transport Stream', isAudio: false },
+  { ext: 'FLV/WMV', note: 'Flash / Windows Media', isAudio: false },
+  { ext: '3GP', note: '3GPP Mobile Multimedia', isAudio: false },
+  { ext: 'MP3', note: 'MPEG-1/2 Layer III Audio', isAudio: true },
   { ext: 'FLAC', note: 'Free Lossless Audio Codec', isAudio: true },
-  { ext: 'WAV', note: 'Linear PCM Uncompressed', isAudio: true },
+  { ext: 'WAV', note: '16/24-bit Linear PCM Audio', isAudio: true },
+  { ext: 'AAC/M4A', note: 'Advanced Audio Coding', isAudio: true },
+  { ext: 'OGG/OPUS', note: 'Ogg Vorbis & Opus Streams', isAudio: true },
+  { ext: 'AIFF/ALAC', note: 'Apple Lossless & Audio IFF', isAudio: true },
 ];
 
 const KEYBOARD_SHORTCUTS = [
   { keys: 'Space / K', action: 'Play / Pause' },
   { keys: 'F', action: 'Fullscreen' },
   { keys: 'M', action: 'Mute / Unmute' },
-  { keys: '← → / J L', action: 'Seek ±10s' },
+  { keys: '← → / J L', action: 'Seek ±Skip (5-30s)' },
   { keys: '↑ ↓', action: 'Volume ±10%' },
   { keys: '0–9', action: 'Seek 0%–90%' },
-  { keys: '< >', action: 'Speed Down / Up' },
+  { keys: '. / ,', action: 'Frame Step (+1/-1 frame)' },
+  { keys: '< >', action: 'Speed Down / Up (0.25x-4x)' },
+  { keys: 'Alt+T', action: 'Theater Mode' },
   { keys: 'C', action: 'Subtitle Studio' },
   { keys: 'U', action: 'Subtitle Editor & STT' },
-  { keys: 'E', action: 'Audio Studio & EQ' },
+  { keys: 'E', action: 'Audio Studio & 10-Band EQ' },
   { keys: 'Q', action: 'Playback Queue' },
   { keys: 'B', action: 'Bookmarks' },
   { keys: 'T', action: 'Video Intelligence' },
@@ -50,6 +64,7 @@ const MEDIA_ACCEPT =
   'video/*,audio/*,.mp4,.webm,.mov,.avi,.mkv,.ogg,.ogv,.m4v,.3gp,.flv,.wmv,.ts,.m2ts,.mp3,.wav,.flac,.aac,.m4a,.opus,.wma';
 
 export function VideoPlayerPage() {
+  const navigate = useNavigate();
   const videoSrc = useVideoPlayerStore((s) => s.videoSrc);
   const fileName = useVideoPlayerStore((s) => s.fileName);
   const fileSize = useVideoPlayerStore((s) => s.fileSize);
@@ -122,6 +137,16 @@ export function VideoPlayerPage() {
           <Button
             variant="ghost"
             size="sm"
+            onClick={() => navigate('/dashboard')}
+            className="h-7 px-2.5 text-white/80 hover:text-white hover:bg-white/10 rounded-lg gap-1.5 text-xs"
+            title="Back to Dashboard"
+          >
+            <LayoutDashboard className="h-3.5 w-3.5" />
+            Dashboard
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={closeVideo}
             className="h-7 px-2 text-white/70 hover:text-white hover:bg-white/10 rounded-lg gap-1 text-xs"
           >
@@ -143,7 +168,20 @@ export function VideoPlayerPage() {
     <div className="flex flex-col flex-1 h-full min-h-0 overflow-y-auto p-4 sm:p-6 lg:p-8 select-none relative">
       {hiddenInput}
 
-      <div className="flex flex-col items-center justify-center flex-1 max-w-3xl mx-auto w-full py-8 gap-7">
+      <div className="flex items-center justify-between max-w-3xl mx-auto w-full pb-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => navigate('/dashboard')}
+          className="rounded-xl gap-2 text-xs font-semibold border-border/70 bg-secondary/40 hover:bg-secondary"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <LayoutDashboard className="h-3.5 w-3.5 text-primary" />
+          Back to Dashboard
+        </Button>
+      </div>
+
+      <div className="flex flex-col items-center justify-center flex-1 max-w-3xl mx-auto w-full py-6 gap-7">
         {/* ── Branding ── */}
         <div className="flex flex-col items-center text-center gap-3">
           <div className="h-16 w-16 rounded-2xl bg-gradient-to-br from-cyan-500/20 via-blue-500/20 to-purple-500/20 border border-cyan-500/20 flex items-center justify-center shadow-lg shadow-cyan-500/5">
@@ -210,6 +248,24 @@ export function VideoPlayerPage() {
             <FolderSync className="h-4 w-4" />
             Organizer
           </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            onClick={() => setActivePanel('inspector')}
+            className="rounded-xl gap-2 border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/10"
+          >
+            <Info className="h-4 w-4 text-cyan-400" />
+            Inspector
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            onClick={() => setActivePanel('converter')}
+            className="rounded-xl gap-2 border-purple-500/30 text-purple-300 hover:bg-purple-500/10"
+          >
+            <RefreshCw className="h-4 w-4 text-purple-400" />
+            Transcoder
+          </Button>
         </div>
 
         {/* ── Supported Formats ── */}
@@ -269,6 +325,19 @@ export function VideoPlayerPage() {
       {activePanel === 'analytics' && <PlaybackAnalyticsModal />}
       {activePanel === 'organizer' && <MediaOrganizerModal />}
       {activePanel === 'quality' && <QualityBoostModal />}
+      {activePanel === 'inspector' && (
+        <MediaInspectorModal
+          isOpen={true}
+          onClose={() => setActivePanel('none')}
+          onOpenConverter={() => setActivePanel('converter')}
+        />
+      )}
+      {activePanel === 'converter' && (
+        <MediaConverterModal
+          isOpen={true}
+          onClose={() => setActivePanel('none')}
+        />
+      )}
     </div>
   );
 }

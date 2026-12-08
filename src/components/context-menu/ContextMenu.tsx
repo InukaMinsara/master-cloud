@@ -13,6 +13,11 @@ import {
   Upload,
   Archive,
   FileText,
+  FileSpreadsheet,
+  Presentation,
+  CheckSquare,
+  Palette,
+  Globe,
   Video,
   RefreshCw,
   CheckCheck,
@@ -22,6 +27,15 @@ import {
   FolderOpen,
   Sparkles,
   Wand2,
+  Compass,
+  PenTool,
+  BookOpen,
+  ListTodo,
+  Calendar,
+  FilePenLine,
+  Disc3,
+  Box,
+  AudioLines,
 } from 'lucide-react';
 import { groqService } from '@/features/ai/services/groqService';
 import { useContextMenuStore } from '@/stores/contextMenuStore';
@@ -280,6 +294,219 @@ export function ContextMenu() {
             <Sparkles className="h-4 w-4 text-purple-400 animate-pulse" />
             <span>⚡ Ask Master AI</span>
           </button>
+
+          {['docx', 'doc', 'mdoc', 'mword', 'md', 'txt'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/docs?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-blue-500 hover:text-blue-600"
+            >
+              <FileText className="h-4 w-4" />
+              <span>Open in Master Docs</span>
+            </button>
+          )}
+
+          {['pptx', 'ppt', 'mslide'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/slides?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#d24726] hover:text-orange-500"
+            >
+              <Presentation className="h-4 w-4" />
+              <span>Open in Master Slides</span>
+            </button>
+          )}
+
+          {['xlsx', 'xls', 'csv', 'msheet'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/sheets?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#107c41] hover:text-emerald-500"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>Open in Master Sheets</span>
+            </button>
+          )}
+
+          {['mform'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/forms?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#7c3aed] hover:text-violet-400"
+            >
+              <CheckSquare className="h-4 w-4" />
+              <span>Open in Master Forms</span>
+            </button>
+          )}
+
+          {['mdraw', 'svg'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/draw?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#ec4899] hover:text-pink-400"
+            >
+              <Palette className="h-4 w-4" />
+              <span>Open in Master Draw</span>
+            </button>
+          )}
+
+          {['msite'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/sites?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#0891b2] hover:text-cyan-400"
+            >
+              <Globe className="h-4 w-4" />
+              <span>Open in Master Sites</span>
+            </button>
+          )}
+
+          {['mvid', 'mp4', 'webm', 'mov'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/vids?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#06b6d4] hover:text-cyan-300"
+            >
+              <Video className="h-4 w-4" />
+              <span>Edit in Master Vids (CapCut)</span>
+            </button>
+          )}
+
+          {['mpic', 'png', 'jpg', 'jpeg', 'webp'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/pics?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#818cf8] hover:text-indigo-300"
+            >
+              <Wand2 className="h-4 w-4" />
+              <span>Edit in Master Pics (Photoshop + AI)</span>
+            </button>
+          )}
+
+          {['mmap', 'csv', 'geojson', 'jpg', 'jpeg', 'png'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/maps?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#10b981] hover:text-emerald-300"
+            >
+              <Compass className="h-4 w-4" />
+              <span>Open in Master Maps Extreme</span>
+            </button>
+          )}
+          {['mboard', 'png', 'jpg', 'jpeg', 'webp', 'svg'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/whiteboard?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#f59e0b] hover:text-amber-300"
+            >
+              <PenTool className="h-4 w-4" />
+              <span>Open in Master Whiteboard</span>
+            </button>
+          )}
+          {['mnote', 'md', 'txt'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/notes?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#4f46e5] hover:text-indigo-300"
+            >
+              <BookOpen className="h-4 w-4" />
+              <span>Open in Master Notes</span>
+            </button>
+          )}
+          {['mtask'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/tasks?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#14b8a6] hover:text-teal-300"
+            >
+              <ListTodo className="h-4 w-4" />
+              <span>Open in Master Tasks</span>
+            </button>
+          )}
+          {['mcal', 'ics'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/calendar?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#e11d48] hover:text-rose-300"
+            >
+              <Calendar className="h-4 w-4" />
+              <span>Open in Master Calendar</span>
+            </button>
+          )}
+          {['m3d', 'glb', 'gltf', 'obj', 'stl'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/3d?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#f97316] hover:text-orange-300"
+            >
+              <Box className="h-4 w-4" />
+              <span>Open in Master 3D (Blender)</span>
+            </button>
+          )}
+          {['pdf', 'mpdf'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/pdf?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#dc2626] hover:text-red-300"
+            >
+              <FilePenLine className="h-4 w-4" />
+              <span>Edit in Master PDF</span>
+            </button>
+          )}
+          {['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/play?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-fuchsia-400 hover:text-fuchsia-300"
+            >
+              <Disc3 className="h-4 w-4" />
+              <span>Play in Master Play</span>
+            </button>
+          )}
+          {['maudio', 'mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus'].includes(targetFile.extension.toLowerCase()) && (
+            <button
+              onClick={() => {
+                closeContextMenu();
+                navigate(`/canvas/audio?fileId=${targetFile.id}`);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl font-medium hover:bg-accent hover:text-accent-foreground text-left transition-colors text-[#06b6d4] hover:text-cyan-300"
+            >
+              <AudioLines className="h-4 w-4" />
+              <span>Open in Master Audio (Moises)</span>
+            </button>
+          )}
 
           <button
             onClick={handleFilePreview}

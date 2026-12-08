@@ -6,9 +6,26 @@ import { fileURLToPath } from 'url';
 
 import { localDrivePlugin } from './vite-plugin-local-drive';
 import { aiProxyPlugin } from './vite-plugin-ai-proxy';
+import { mapsProxyPlugin } from './vite-plugin-maps-proxy';
+import { playProxyPlugin } from './vite-plugin-play-proxy';
+import { audioAiPlugin } from './vite-plugin-audio-ai';
+import { createSecurityApiMiddleware } from './server/security/index.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+function securityCorePlugin() {
+  const middleware = createSecurityApiMiddleware(process.cwd());
+  return {
+    name: 'vite-plugin-security-core',
+    configureServer(server: any) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(middleware);
+    },
+  };
+}
 
 function ortWasmPlugin() {
   return {
@@ -65,7 +82,7 @@ function ortWasmPlugin() {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), localDrivePlugin(), ortWasmPlugin(), aiProxyPlugin()],
+  plugins: [react(), securityCorePlugin(), localDrivePlugin(), ortWasmPlugin(), aiProxyPlugin(), mapsProxyPlugin(), playProxyPlugin(), audioAiPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -73,9 +90,9 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    host: true,
+    host: process.env.MC_DEV_HOST || '127.0.0.1',
     watch: {
-      ignored: ['**/android/**', '**/.git/**', '**/.master_cloud_data/**', '**/dist/**'],
+      ignored: ['**/android/**', '**/.git/**', '**/.master_cloud_data', '**/.master_cloud_data/**', '**/.master-ai-models/**', '**/dist/**', '**/dist-desktop/**'],
     },
     hmr: {
       overlay: false,
@@ -108,16 +125,35 @@ export default defineConfig({
       },
     },
   },
+  optimizeDeps: {
+    exclude: ['maplibre-gl'],
+    esbuildOptions: {
+      target: 'esnext',
+    },
+  },
+  worker: {
+    format: 'es',
+  },
   build: {
+    target: 'esnext',
+    sourcemap: false,
+    minify: false,
+    chunkSizeWarningLimit: 2000,
     rollupOptions: {
+      maxParallelFileOps: 2,
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-supabase': ['@supabase/supabase-js'],
-          'vendor-ui': ['lucide-react', 'sonner'],
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('pdfjs-dist')) return 'vendor-pdf';
+            if (id.includes('xlsx')) return 'vendor-xlsx';
+            if (id.includes('jszip')) return 'vendor-jszip';
+            if (id.includes('hls.js')) return 'vendor-hls';
+            if (id.includes('react') || id.includes('react-dom') || id.includes('react-router-dom')) return 'vendor-react';
+            if (id.includes('lucide-react')) return 'vendor-lucide';
+            if (id.includes('@supabase')) return 'vendor-supabase';
+          }
         },
       },
     },
-    chunkSizeWarningLimit: 1000,
   },
 });

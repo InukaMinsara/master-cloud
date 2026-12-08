@@ -3,6 +3,42 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { spawn } from 'child_process';
+import {
+  masterNetworkShield,
+  masterApiShield,
+  masterStorageShield,
+  masterThreatDetection,
+  masterSecurityAudit,
+} from './server/security/index.mjs';
+import {
+  relayMultipartToTelegramPool,
+  downloadFromTelegramPool,
+  getTelegramPoolSummary,
+} from './server/telegramPool.mjs';
+
+function loadServerTelegramEnv(rootDir: string): { botToken: string; chatId: string } {
+  const map: Record<string, string> = {};
+  for (const fname of ['.env', '.env.local']) {
+    const p = path.resolve(rootDir, fname);
+    if (!fs.existsSync(p)) continue;
+    try {
+      for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t || t.startsWith('#')) continue;
+        const eq = t.indexOf('=');
+        if (eq <= 0) continue;
+        const k = t.slice(0, eq).trim();
+        let v = t.slice(eq + 1).trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+        if (v) map[k] = v;
+      }
+    } catch {}
+  }
+  return {
+    botToken: (process.env.TELEGRAM_BOT_TOKEN || map.TELEGRAM_BOT_TOKEN || '').trim(),
+    chatId: (process.env.TELEGRAM_CHAT_ID || map.TELEGRAM_CHAT_ID || '').trim(),
+  };
+}
 
 const ongoingGenerations = new Map<string, Promise<boolean>>();
 
@@ -195,150 +231,215 @@ export function localDrivePlugin(): Plugin {
       // Trigger background scan on server startup
       triggerBackgroundScan();
 
-      // Active web session sync endpoint
-      server.middlewares.use('/api/auth/active-session', (req, res) => {
+      // Active web session sync endpoint (stores non-secret UI context only, never raw tokens)
+      server.middlewares.use('/api/auth/active-session', async (req, res) => {
+        const cors = masterNetworkShield.enforceCorsAndPreflight(req, res, { methods: 'GET, POST, DELETE, OPTIONS' });
+        if (cors.handled) return;
+
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Unauthorized session access' });
+        }
+
         const sessionFile = path.join(process.env.USERPROFILE || process.env.HOME || '', '.mastercloud', 'active-web-session.json');
         if (req.method === 'POST') {
-          let body = '';
-          req.on('data', chunk => { body += chunk.toString(); });
-          req.on('end', () => {
-            try {
-              const sessionDir = path.dirname(sessionFile);
-              if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true });
-              fs.writeFileSync(sessionFile, body, 'utf8');
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ ok: true }));
-            } catch (err: any) {
-              res.statusCode = 500;
-              res.end(JSON.stringify({ ok: false, error: err.message }));
-            }
-          });
-          return;
+          try {
+            const payload = await masterApiShield.readJsonBody(req, 64 * 1024);
+            const sanitized = {
+              id: payload.id || null,
+              email: payload.email ? String(payload.email).trim().toLowerCase() : null,
+              displayName: payload.displayName ? String(payload.displayName).slice(0, 120) : null,
+              role: payload.role === 'admin' ? 'admin' : 'user',
+              timestamp: Date.now(),
+            };
+            const sessionDir = path.dirname(sessionFile);
+            if (!fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(sessionFile, JSON.stringify(sanitized, null, 2), { encoding: 'utf8', mode: 0o600 });
+            return masterApiShield.sendJson(res, 200, { ok: true });
+          } catch (err) {
+            return masterApiShield.sendSecureError(res, err, 400, 'ActiveSession');
+          }
         }
         if (req.method === 'DELETE') {
           try {
             if (fs.existsSync(sessionFile)) fs.unlinkSync(sessionFile);
           } catch {}
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ ok: true }));
-          return;
+          return masterApiShield.sendJson(res, 200, { ok: true });
         }
         if (req.method === 'GET') {
           if (fs.existsSync(sessionFile)) {
             try {
-              const data = fs.readFileSync(sessionFile, 'utf8');
-              res.setHeader('Content-Type', 'application/json');
-              res.end(data);
-              return;
+              const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+              return masterApiShield.sendJson(res, 200, {
+                email: parsed.email || null,
+                displayName: parsed.displayName || null,
+                role: parsed.role || 'user',
+                id: parsed.id || null,
+              });
             } catch {}
           }
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ email: null }));
-          return;
+          return masterApiShield.sendJson(res, 200, { email: null });
         }
         res.statusCode = 405;
         res.end();
       });
 
-      // 0.1 Public Shares Registry & Sync (Works across all browsers & tabs)
-      server.middlewares.use('/api/shares/create', (req, res) => {
-        if (req.method !== 'POST') {
-          res.statusCode = 405;
-          res.end();
-          return;
-        }
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-          try {
-            const payload = JSON.parse(body || '{}');
-            const sharesFile = path.join(process.env.USERPROFILE || process.env.HOME || '', '.mastercloud', 'public-shares.json');
-            let shares: Record<string, any> = {};
-            if (fs.existsSync(sharesFile)) {
-              try { shares = JSON.parse(fs.readFileSync(sharesFile, 'utf8')); } catch {}
-            }
-            if (payload.token) {
-              shares[payload.token] = { link: payload.link, item: payload.item, updatedAt: Date.now() };
-              fs.writeFileSync(sharesFile, JSON.stringify(shares, null, 2), 'utf8');
-            }
-            res.statusCode = 200;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ok: true }));
-          } catch (err: any) {
-            res.statusCode = 500;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: err.message }));
-          }
-        });
-      });
-
-      server.middlewares.use('/api/shares/get', (req, res) => {
-        if (req.method !== 'GET') {
-          res.statusCode = 405;
-          res.end();
-          return;
+      // Authenticated server-side Owner Telegram Bot endpoints (keeps bot token strictly off client)
+      server.middlewares.use('/api/local-drive/telegram/send', async (req, res) => {
+        if (req.method !== 'POST') { res.statusCode = 405; return res.end(); }
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Unauthorized' });
         }
         try {
           const urlObj = new URL(req.url || '', 'http://localhost');
-          const token = urlObj.searchParams.get('token') || '';
+          const chunkHint = Number.parseInt(urlObj.searchParams.get('chunk') || '0', 10) || 0;
+          const rawBuf = await masterApiShield.readBoundedBuffer(req, 25 * 1024 * 1024);
+          const contentType = String(req.headers['content-type'] || '');
+          const relay = await relayMultipartToTelegramPool(rawBuf, contentType, chunkHint, [process.cwd()]);
+          res.statusCode = relay.status;
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(relay.body);
+        } catch (err) {
+          return masterApiShield.sendSecureError(res, err, 502, 'TelegramSend');
+        }
+      });
+
+      server.middlewares.use('/api/local-drive/telegram/file', async (req, res) => {
+        if (req.method !== 'GET') { res.statusCode = 405; return res.end(); }
+        const urlObj = new URL(req.url || '', 'http://localhost');
+        const shareToken = (urlObj.searchParams.get('shareToken') || '').trim();
+        const hasValidShare = Boolean(shareToken && masterStorageShield.getSharePublic(shareToken));
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!hasValidShare && !auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+        }
+        try {
+          const fileId = (urlObj.searchParams.get('fileId') || '').trim();
+          const botIndexRaw = urlObj.searchParams.get('botIndex');
+          const botIndex = botIndexRaw !== null ? Number.parseInt(botIndexRaw, 10) : null;
+          if (!fileId) return masterApiShield.sendJson(res, 400, { ok: false, error: 'Missing fileId' });
+          const dl = await downloadFromTelegramPool(fileId, Number.isInteger(botIndex) ? botIndex : null, [process.cwd()]);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          return res.end(dl.buffer);
+        } catch (err) {
+          return masterApiShield.sendSecureError(res, err, 502, 'TelegramFile');
+        }
+      });
+
+      server.middlewares.use('/api/local-drive/telegram/bots', async (req, res) => {
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+        }
+        if (req.method === 'GET') {
+          return masterApiShield.sendJson(res, 200, { ok: true, ...getTelegramPoolSummary([process.cwd()]) });
+        }
+        res.statusCode = 405;
+        res.end();
+      });
+
+      // 0.1 Public Shares Registry & Sync (Salted PBKDF2 hashing via MasterStorageShield)
+      server.middlewares.use('/api/shares/create', async (req, res) => {
+        if (req.method !== 'POST') { res.statusCode = 405; return res.end(); }
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Authentication required to create share links' });
+        }
+        try {
+          const payload = await masterApiShield.readJsonBody(req, 256 * 1024);
+          const ownerId = String(payload?.link?.creator_id || auth.userId || 'local-user');
+          const share = masterStorageShield.createShare(ownerId, {
+            resource_type: payload?.link?.resource_type,
+            resource_id: payload?.link?.resource_id,
+            permission: payload?.link?.permission,
+            allow_download: payload?.link?.allow_download,
+            password: payload?.link?.password,
+            expires_at: payload?.link?.expires_at,
+            item_metadata: payload?.item,
+            storage_path: payload?.item?.storage_path,
+          });
+          return masterApiShield.sendJson(res, 200, { ok: true, share });
+        } catch (err) {
+          return masterApiShield.sendSecureError(res, err, 400, 'SharesCreate');
+        }
+      });
+
+      server.middlewares.use('/api/shares/unlock', async (req, res) => {
+        if (req.method !== 'POST') { res.statusCode = 405; return res.end(); }
+        try {
+          const ip = masterNetworkShield.getClientIp(req);
+          const body = await masterApiShield.readJsonBody(req, 16 * 1024, { requireJsonContentType: false });
+          const result = masterStorageShield.verifyAndUnlockShare(String(body.token || ''), String(body.password || ''), ip);
+          if (!result.ok) {
+            return masterApiShield.sendJson(res, result.lockedOut ? 429 : 403, result);
+          }
+          return masterApiShield.sendJson(res, 200, result);
+        } catch (err) {
+          return masterApiShield.sendSecureError(res, err, 400, 'SharesUnlock');
+        }
+      });
+
+      server.middlewares.use('/api/shares/get', (req, res) => {
+        if (req.method !== 'GET') { res.statusCode = 405; return res.end(); }
+        try {
+          const urlObj = new URL(req.url || '', 'http://localhost');
+          const token = (urlObj.searchParams.get('token') || '').trim();
+          const publicShare = masterStorageShield.getSharePublic(token);
+          if (publicShare) {
+            return masterApiShield.sendJson(res, 200, { ok: true, data: { link: publicShare, item: publicShare.item_metadata || null } });
+          }
+          // Fallback to legacy JSON store ONLY without leaking password_hash or unlocked paths
           const sharesFile = path.join(process.env.USERPROFILE || process.env.HOME || '', '.mastercloud', 'public-shares.json');
           if (fs.existsSync(sharesFile) && token) {
             const shares = JSON.parse(fs.readFileSync(sharesFile, 'utf8'));
-            if (shares[token]) {
-              res.statusCode = 200;
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ ok: true, data: shares[token] }));
-              return;
-            }
-          }
-          res.statusCode = 404;
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ ok: false, error: 'Share link not found' }));
-        } catch (err: any) {
-          res.statusCode = 500;
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: err.message }));
-        }
-      });
-
-      server.middlewares.use('/api/shares/revoke', (req, res) => {
-        if (req.method !== 'POST') {
-          res.statusCode = 405;
-          res.end();
-          return;
-        }
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-          try {
-            const { linkId, token } = JSON.parse(body || '{}');
-            const sharesFile = path.join(process.env.USERPROFILE || process.env.HOME || '', '.mastercloud', 'public-shares.json');
-            if (fs.existsSync(sharesFile)) {
-              const shares = JSON.parse(fs.readFileSync(sharesFile, 'utf8'));
-              for (const t of Object.keys(shares)) {
-                if (t === token || (shares[t].link && shares[t].link.id === linkId)) {
-                  shares[t].link.is_active = false;
-                }
+            if (Object.prototype.hasOwnProperty.call(shares, token)) {
+              const hit = shares[token];
+              if (hit?.link?.is_active !== false) {
+                const safeLink = { ...hit.link, password_hash: undefined };
+                return masterApiShield.sendJson(res, 200, {
+                  ok: true,
+                  data: {
+                    link: safeLink,
+                    item: hit.link?.has_password ? { id: hit.item?.id, name: hit.item?.name } : hit.item,
+                  },
+                });
               }
-              fs.writeFileSync(sharesFile, JSON.stringify(shares, null, 2), 'utf8');
             }
-            res.statusCode = 200;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ok: true }));
-          } catch (err: any) {
-            res.statusCode = 500;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: err.message }));
           }
-        });
+          return masterApiShield.sendJson(res, 404, { ok: false, error: 'Share link not found' });
+        } catch (err) {
+          return masterApiShield.sendSecureError(res, err, 500, 'SharesGet');
+        }
       });
 
-      // 1. List files & folders from local drive (Z:\ or D:\MasterCloudDrive) with strict account isolation
-      server.middlewares.use('/api/local-drive/list', (req, res) => {
+      server.middlewares.use('/api/shares/revoke', async (req, res) => {
+        if (req.method !== 'POST') { res.statusCode = 405; return res.end(); }
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Authentication required' });
+        }
+        try {
+          const { token } = await masterApiShield.readJsonBody(req, 32 * 1024);
+          if (token) masterStorageShield.revokeShare(String(token), auth.userId || 'local', true);
+          return masterApiShield.sendJson(res, 200, { ok: true });
+        } catch (err) {
+          return masterApiShield.sendSecureError(res, err, 400, 'SharesRevoke');
+        }
+      });
+
+      // 1. List files & folders from local drive with strict auth & explicit account scoping
+      server.middlewares.use('/api/local-drive/list', async (req, res) => {
         if (req.method !== 'GET') {
           res.statusCode = 405;
           res.end();
           return;
+        }
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Authentication required' });
         }
 
         const urlObj = new URL(req.url || '', 'http://localhost');
@@ -350,7 +451,9 @@ export function localDrivePlugin(): Plugin {
             if (s && s.email) requestedUser = s.email.trim().toLowerCase();
           } catch {}
         }
-        if (!requestedUser) requestedUser = 'immaster2024@gmail.com';
+        if (!requestedUser) {
+          return masterApiShield.sendJson(res, 200, { ok: true, isMounted: false, user: null, items: [] });
+        }
 
         const isMounted = fs.existsSync('Z:\\');
         if (!isMounted) {
@@ -436,54 +539,73 @@ export function localDrivePlugin(): Plugin {
       });
 
 function resolveLocalPath(cleanRelPath: string): string | null {
-  const norm = cleanRelPath.replace(/\\/g, '/');
+  if (!cleanRelPath || cleanRelPath.includes('..') || cleanRelPath.includes('\0')) return null;
+  const norm = cleanRelPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!norm) return null;
   const sub = norm.startsWith('Mg/') ? norm.slice(3) : norm;
-  const candidates = [
-    path.join('E:\\Mg', sub),
-    path.join('E:\\Mg', norm),
-    path.join('E:\\', norm),
-    path.join(getDriveRoot(), norm),
-    path.join('D:\\MasterCloudDrive', norm),
-  ];
-  for (const cand of candidates) {
+  const allowedRoots = ['E:\\Mg', 'E:\\', getDriveRoot(), 'D:\\MasterCloudDrive'];
+  for (const root of allowedRoots) {
     try {
-      if (fs.existsSync(cand)) {
-        const st = fs.statSync(cand);
-        if (!st.isDirectory() && st.size > 0) return cand;
+      const candidate = root === 'E:\\Mg' && sub !== norm ? path.join(root, sub) : path.join(root, norm);
+      const { fullPath } = masterApiShield.resolveContainedPath(root, path.relative(root, candidate), { allowRoot: false });
+      if (fs.existsSync(fullPath)) {
+        const st = fs.statSync(fullPath);
+        if (!st.isDirectory() && st.size > 0) return fullPath;
       }
     } catch {}
   }
   return null;
 }
 
-      // 2. Ultra-Fast Video / Image Thumbnail Endpoint (via FFmpeg + Local Cache)
+      // 2. Ultra-Fast Video / Image Thumbnail Endpoint (SSRF + Traversal Hardened)
       server.middlewares.use('/api/local-drive/thumbnail', async (req, res) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           res.statusCode = 405;
           res.end();
           return;
         }
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          res.statusCode = 401;
+          res.end('Unauthorized');
+          return;
+        }
 
         try {
           const urlObj = new URL(req.url || '', 'http://localhost');
           const rawRelPath = urlObj.searchParams.get('path') || '';
-          const fileName = urlObj.searchParams.get('name') || path.basename(rawRelPath);
-          const cleanRelPath = rawRelPath.replace(/^[/\\]+/, '').replace(/\\/g, '/');
+          const rawName = urlObj.searchParams.get('name') || '';
+          const fileName = rawName ? path.basename(rawName) : (rawRelPath ? path.basename(rawRelPath) : '');
+          const isRemote = rawRelPath.startsWith('http://') || rawRelPath.startsWith('https://');
+          const cleanRelPath = isRemote ? '' : rawRelPath.replace(/^[/\\]+/, '').replace(/\\/g, '/');
 
-          if (!cleanRelPath && !fileName) {
+          if (!cleanRelPath && !fileName && !isRemote) {
             res.statusCode = 400;
             res.end('Invalid path');
             return;
           }
+          if (cleanRelPath && cleanRelPath.includes('..')) {
+            res.statusCode = 400;
+            res.end('Path traversal rejected');
+            return;
+          }
+          if (isRemote) {
+            try {
+              await masterNetworkShield.assertSafeExternalUrl(rawRelPath);
+            } catch {
+              res.statusCode = 403;
+              res.end('Blocked SSRF remote thumbnail URL');
+              return;
+            }
+          }
 
           const thumbDir = path.join(process.env.USERPROFILE || process.env.HOME || '', '.mastercloud', 'thumbnails');
           if (!fs.existsSync(thumbDir)) {
-            try { fs.mkdirSync(thumbDir, { recursive: true }); } catch {}
+            try { fs.mkdirSync(thumbDir, { recursive: true, mode: 0o700 }); } catch {}
           }
 
-          // Use fileName or cleanRelPath for hash
-          const hashKey = (fileName || cleanRelPath).toLowerCase().trim();
-          const hash = crypto.createHash('md5').update(hashKey).digest('hex');
+          const hashKey = (cleanRelPath || rawRelPath || fileName).toLowerCase().trim();
+          const hash = crypto.createHash('sha256').update(hashKey).digest('hex').slice(0, 32);
           const cachedThumbPath = path.join(thumbDir, `${hash}.jpg`);
 
           // 1. If already cached, serve instantly in 0.00001s!
@@ -543,13 +665,18 @@ function resolveLocalPath(cleanRelPath: string): string | null {
           }
 
           if (!targetPath && cleanRelPath && !cleanRelPath.startsWith('http')) {
-            targetPath = resolveLocalPath(cleanRelPath) || path.join(getDriveRoot(), cleanRelPath);
-            if (!fs.existsSync(targetPath)) targetPath = null;
+            try {
+              const contained = masterApiShield.resolveContainedPath(getDriveRoot(), cleanRelPath, { allowRoot: false }).fullPath;
+              targetPath = resolveLocalPath(cleanRelPath) || contained;
+              if (!fs.existsSync(targetPath)) targetPath = null;
+            } catch {
+              targetPath = null;
+            }
           }
 
-          // If not on local disk, but is an HTTP/HTTPS URL
-          const isRemote = !targetPath && (rawRelPath.startsWith('http://') || rawRelPath.startsWith('https://'));
-          const inputSource = targetPath || (isRemote ? rawRelPath : null);
+          // If not on local disk, but is an HTTP/HTTPS URL (already SSRF-validated above)
+          const useRemote = !targetPath && isRemote;
+          const inputSource = targetPath || (useRemote ? rawRelPath : null);
 
           if (!inputSource) {
             res.statusCode = 404;
@@ -558,13 +685,18 @@ function resolveLocalPath(cleanRelPath: string): string | null {
           }
 
           const ext = path.extname(fileName || cleanRelPath).toLowerCase().replace(/^\./, '');
-          const isVideo = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'flv', '3gp'].includes(ext) || isRemote;
+          const isVideo = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'flv', '3gp'].includes(ext) || useRemote;
           const isImage = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(ext);
 
           if (targetPath && isImage) {
             const stat = fs.statSync(targetPath);
             res.statusCode = 200;
-            res.setHeader('Content-Type', guessMimeType(ext));
+            res.setHeader('Content-Type', ext === 'svg' ? 'application/octet-stream' : guessMimeType(ext));
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            if (ext === 'svg') {
+              res.setHeader('Content-Disposition', `attachment; filename="${path.basename(targetPath)}"`);
+              res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+            }
             res.setHeader('Content-Length', stat.size);
             res.setHeader('Cache-Control', 'public, max-age=604800');
             if (req.method === 'HEAD') { res.end(); return; }
@@ -630,11 +762,17 @@ function resolveLocalPath(cleanRelPath: string): string | null {
         }
       });
 
-      // 2. Read & stream file bytes for preview & download
-      server.middlewares.use('/api/local-drive/read', (req, res) => {
+      // 2. Read & stream file bytes for preview & download (Traversal, Header & Exfiltration Hardened)
+      server.middlewares.use('/api/local-drive/read', async (req, res) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           res.statusCode = 405;
           res.end();
+          return;
+        }
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          res.statusCode = 401;
+          res.end('Unauthorized');
           return;
         }
 
@@ -642,16 +780,10 @@ function resolveLocalPath(cleanRelPath: string): string | null {
           const driveRoot = getDriveRoot();
           const urlObj = new URL(req.url || '', 'http://localhost');
           const rawRelPath = urlObj.searchParams.get('path') || '';
-          const cleanRelPath = rawRelPath.replace(/^[/\\]+/, '').replace(/\\/g, '/');
-
-          if (!cleanRelPath || cleanRelPath.includes('..')) {
-            res.statusCode = 400;
-            res.end('Invalid path parameter');
-            return;
-          }
+          const { fullPath: containedDrivePath, cleanRel: cleanRelPath } = masterApiShield.resolveContainedPath(driveRoot, rawRelPath, { allowRoot: false });
 
           const resolvedTarget = resolveLocalPath(cleanRelPath);
-          const targetPath = resolvedTarget || path.join(driveRoot, cleanRelPath);
+          const targetPath = resolvedTarget || containedDrivePath;
           if (fs.existsSync(targetPath)) {
             const stat = fs.statSync(targetPath);
             if (stat.isDirectory()) {
@@ -660,22 +792,37 @@ function resolveLocalPath(cleanRelPath: string): string | null {
               return;
             }
 
+            masterThreatDetection.trackDownloadActivity({
+              actor: auth.userId || 'local',
+              sessionId: auth.sessionId || null,
+              ip: masterNetworkShield.getClientIp(req),
+              bytesDownloaded: stat.size,
+            });
+
             const ext = cleanRelPath.split('.').pop() || '';
             const mime = guessMimeType(ext);
+            const safeHeaders = masterStorageShield.getSafeDownloadHeaders(cleanRelPath, mime);
+            for (const [hk, hv] of Object.entries(safeHeaders)) {
+              res.setHeader(hk, hv);
+            }
 
             const range = req.headers.range;
             if (range) {
               const parts = range.replace(/bytes=/, '').split('-');
-              const start = parseInt(parts[0], 10);
-              const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+              const start = Number.parseInt(parts[0], 10);
+              const rawEnd = parts[1] ? Number.parseInt(parts[1], 10) : stat.size - 1;
+              const end = Math.min(stat.size - 1, rawEnd);
+              if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= stat.size) {
+                res.statusCode = 416;
+                res.setHeader('Content-Range', `bytes */${stat.size}`);
+                return res.end();
+              }
               const chunkSize = end - start + 1;
 
               res.statusCode = 206;
               res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
               res.setHeader('Accept-Ranges', 'bytes');
               res.setHeader('Content-Length', chunkSize);
-              res.setHeader('Content-Type', mime);
-              res.setHeader('Cache-Control', 'public, max-age=3600');
 
               if (req.method === 'HEAD') {
                 res.end();
@@ -683,10 +830,8 @@ function resolveLocalPath(cleanRelPath: string): string | null {
               }
 
               const stream = fs.createReadStream(targetPath, { start, end });
-              stream.on('error', (err) => {
-                if (!res.headersSent) {
-                  res.statusCode = 500;
-                }
+              stream.on('error', () => {
+                if (!res.headersSent) res.statusCode = 500;
                 res.end();
               });
               stream.pipe(res);
@@ -694,10 +839,8 @@ function resolveLocalPath(cleanRelPath: string): string | null {
             }
 
             res.statusCode = 200;
-            res.setHeader('Content-Type', mime);
             res.setHeader('Content-Length', stat.size);
             res.setHeader('Accept-Ranges', 'bytes');
-            res.setHeader('Cache-Control', 'public, max-age=3600');
 
             if (req.method === 'HEAD') {
               res.end();
@@ -705,10 +848,8 @@ function resolveLocalPath(cleanRelPath: string): string | null {
             }
 
             const stream = fs.createReadStream(targetPath);
-            stream.on('error', (err) => {
-              if (!res.headersSent) {
-                res.statusCode = 500;
-              }
+            stream.on('error', () => {
+              if (!res.headersSent) res.statusCode = 500;
               res.end();
             });
             stream.pipe(res);
@@ -753,90 +894,75 @@ function resolveLocalPath(cleanRelPath: string): string | null {
           res.statusCode = 404;
           res.end('File not found on Z: drive');
         } catch (err: any) {
-          res.statusCode = 500;
-          res.end('Failed to stream file: ' + err.message);
+          return masterApiShield.sendSecureError(res, err, 400, 'LocalDriveRead');
         }
       });
 
-      // 3. Write / upload files to drive
-      server.middlewares.use('/api/local-drive/upload', (req, res) => {
+      // 3. Write / upload files to drive (Bounded, Malware-Scanned, Contained)
+      server.middlewares.use('/api/local-drive/upload', async (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;
           res.end();
           return;
+        }
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Unauthorized upload attempt' });
         }
 
         try {
           const driveRoot = getDriveRoot();
-          const encodedRel = req.headers['x-file-path'] || '';
-          const relPath = decodeURIComponent(String(encodedRel)).replace(/^[/\\]+/, '');
+          const encodedRel = String(req.headers['x-file-path'] || '');
+          const { fullPath: targetPath, cleanRel: relPath } = masterApiShield.resolveContainedPath(driveRoot, encodedRel, { allowRoot: false });
+          const rawBuf = await masterApiShield.readBoundedBuffer(req, 50 * 1024 * 1024);
 
-          if (!relPath || relPath.includes('..')) {
-            res.statusCode = 400;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ok: false, error: 'Invalid path' }));
-            return;
+          const scan = masterStorageShield.scanBufferForThreats(rawBuf, relPath, String(req.headers['content-type'] || ''));
+          if (!scan.clean) {
+            masterSecurityAudit.recordEvent({
+              actor: auth.userId || 'local',
+              module: 'storage_shield',
+              action: 'upload_rejected_threat',
+              severity: 'high',
+              outcome: 'blocked',
+              details: { relPath, findings: scan.findings },
+            });
+            return masterApiShield.sendJson(res, 400, { ok: false, error: `Security scan blocked upload: ${scan.findings.join(', ')}` });
           }
 
-          const targetPath = path.join(driveRoot, relPath);
           const targetDir = path.dirname(targetPath);
           if (!fs.existsSync(targetDir)) {
             fs.mkdirSync(targetDir, { recursive: true });
           }
-
-          const writeStream = fs.createWriteStream(targetPath);
-          req.pipe(writeStream);
-
-          writeStream.on('finish', () => {
-            triggerBackgroundScan();
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ok: true, relPath }));
-          });
-
-          writeStream.on('error', (err) => {
-            res.statusCode = 500;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ok: false, error: err.message }));
-          });
-        } catch (err: any) {
-          res.statusCode = 500;
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ ok: false, error: err.message }));
+          fs.writeFileSync(targetPath, rawBuf);
+          triggerBackgroundScan();
+          return masterApiShield.sendJson(res, 200, { ok: true, relPath, sha256: scan.sha256 });
+        } catch (err) {
+          return masterApiShield.sendSecureError(res, err, 400, 'LocalUpload');
         }
       });
 
-      // 4. File system operations (mkdir, rename, delete)
-      server.middlewares.use('/api/local-drive/fs-op', (req, res) => {
+      // 4. File system operations (mkdir, rename, delete — strict containment prevents root wipe!)
+      server.middlewares.use('/api/local-drive/fs-op', async (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;
           res.end();
           return;
         }
+        const auth = await masterApiShield.verifyRequestAuth(req);
+        if (!auth.authenticated && !masterApiShield.isLocalTrustedLoopbackOrigin(req)) {
+          return masterApiShield.sendJson(res, 401, { ok: false, error: 'Unauthorized filesystem operation' });
+        }
 
-        let body = '';
-        req.on('data', (chunk) => {
-          body += chunk.toString();
-        });
+        try {
+          const driveRoot = getDriveRoot();
+          const { op, relPath, newRelPath } = await masterApiShield.readJsonBody(req, 64 * 1024, { requireJsonContentType: false });
+          const { fullPath: target, cleanRel } = masterApiShield.resolveContainedPath(driveRoot, String(relPath || ''), { allowRoot: false });
 
-        req.on('end', () => {
-          try {
-            const driveRoot = getDriveRoot();
-            const { op, relPath, newRelPath } = JSON.parse(body || '{}');
-
-            if (!relPath || String(relPath).includes('..')) {
-              res.statusCode = 400;
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ ok: false, error: 'Invalid relPath' }));
-              return;
-            }
-
-            const cleanRel = String(relPath).replace(/^[/\\]+/, '').replace(/\\/g, '/');
-            const target = path.join(driveRoot, cleanRel);
-            const trashDir = path.join(process.env.USERPROFILE || process.env.HOME || '', '.mastercloud', 'trash');
-            if (!fs.existsSync(trashDir)) {
-              try { fs.mkdirSync(trashDir, { recursive: true }); } catch {}
-            }
-            const trashTarget = path.join(trashDir, encodeURIComponent(cleanRel));
+          const trashDir = path.join(process.env.USERPROFILE || process.env.HOME || '', '.mastercloud', 'trash');
+          if (!fs.existsSync(trashDir)) {
+            try { fs.mkdirSync(trashDir, { recursive: true }); } catch {}
+          }
+          const trashTarget = path.join(trashDir, encodeURIComponent(cleanRel));
 
             if (op === 'mkdir') {
               if (!fs.existsSync(target)) fs.mkdirSync(target, { recursive: true });
@@ -891,9 +1017,8 @@ function resolveLocalPath(cleanRelPath: string): string | null {
                 try { fs.rmSync(target, { recursive: true, force: true }); } catch {}
               }
             } else if (op === 'rename') {
-              if (newRelPath && !String(newRelPath).includes('..')) {
-                const cleanNewRel = String(newRelPath).replace(/^[/\\]+/, '').replace(/\\/g, '/');
-                const newTarget = path.join(driveRoot, cleanNewRel);
+              if (newRelPath) {
+                const { fullPath: newTarget } = masterApiShield.resolveContainedPath(driveRoot, String(newRelPath), { allowRoot: false });
                 if (fs.existsSync(target)) {
                   const newDir = path.dirname(newTarget);
                   if (!fs.existsSync(newDir)) fs.mkdirSync(newDir, { recursive: true });
@@ -903,14 +1028,10 @@ function resolveLocalPath(cleanRelPath: string): string | null {
             }
 
             triggerBackgroundScan();
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ok: true }));
-          } catch (err: any) {
-            res.statusCode = 500;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ok: false, error: err.message }));
+            return masterApiShield.sendJson(res, 200, { ok: true });
+          } catch (err) {
+            return masterApiShield.sendSecureError(res, err, 400, 'LocalFsOp');
           }
-        });
       });
     },
   };

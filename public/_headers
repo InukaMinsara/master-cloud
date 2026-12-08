@@ -1,10 +1,7 @@
-/api/litter-stream/*
-  Access-Control-Allow-Origin: *
-  Cross-Origin-Resource-Policy: cross-origin
-  Content-Security-Policy: default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; media-src * data: blob:;
-/api/catbox-stream/*
-  Access-Control-Allow-Origin: *
-  Cross-Origin-Resource-Policy: cross-origin
-  Content-Security-Policy: default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; media-src * data: blob:;
 /*
-  Access-Control-Allow-Origin: *
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(self)
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://js.puter.com https://accounts.google.com https://sdk.scdn.co https://js-cdn.music.apple.com https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://files.catbox.moe https://litterbox.catbox.moe https://router.project-osrm.org https://photon.komoot.io https://nominatim.openstreetmap.org https://api.pwnedpasswords.com https://cdn.jsdelivr.net; frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com https://open.spotify.com https://embed.tidal.com https://www.openstreetmap.org; frame-ancestors 'self'; object-src 'none'; base-uri 'self';

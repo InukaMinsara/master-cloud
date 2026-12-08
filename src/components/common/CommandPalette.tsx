@@ -34,6 +34,7 @@ import { useUIStore } from '@/stores/uiStore';
 import { useFileStore } from '@/stores/fileStore';
 import { useUploadStore } from '@/stores/uploadStore';
 import { Dialog } from '@/components/ui/dialog';
+import { isMasterCloudDesktopApp } from '@/services/desktopBridge';
 
 interface CommandItem {
   id: string;
@@ -120,13 +121,17 @@ export function CommandPalette() {
       icon: PieChart,
       action: () => navigate('/storage'),
     },
-    {
-      id: 'cmd-master-ram',
-      title: 'Open Master RAM (500 GB Hybrid Engine)',
-      category: 'Navigation',
-      icon: Cpu,
-      action: () => navigate('/master-ram'),
-    },
+    ...(isMasterCloudDesktopApp()
+      ? [
+          {
+            id: 'cmd-master-ram',
+            title: 'Open Master RAM (4 TB Hybrid Engine)',
+            category: 'Navigation',
+            icon: Cpu,
+            action: () => navigate('/master-ram'),
+          },
+        ]
+      : []),
     {
       id: 'cmd-admin',
       title: 'Go to Admin Platform & System Center',

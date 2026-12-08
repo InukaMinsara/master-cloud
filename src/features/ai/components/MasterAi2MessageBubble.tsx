@@ -39,6 +39,7 @@ import { AiMessage } from '../types/aiTypes';
 import { useAiChatStore } from '../stores/aiChatStore';
 import { MasterAi2Markdown } from './MasterAi2Markdown';
 import { ModelFamilyLogo } from './ModelFamilyLogo';
+import { CodingTeamView } from './CodingTeamView';
 import { toast } from 'sonner';
 
 interface MessageBubbleProps {
@@ -128,8 +129,23 @@ export function MasterAi2MessageBubble({
         {/* Assistant Header */}
         {!isUser && (
           <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/[0.04] text-[11px] text-zinc-400 font-mono">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span className="font-bold text-white">Master AI</span>
+              {message.profileUsed === 'fast' && (
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold">
+                  ⚡ Master Fast
+                </span>
+              )}
+              {message.profileUsed === 'coder' && (
+                <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold">
+                  💻 Master Coder
+                </span>
+              )}
+              {message.profileUsed === 'extreme' && (
+                <span className="px-1.5 py-0.2 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[10px] font-bold">
+                  🔮 Master Extreme
+                </span>
+              )}
               {message.modelUsed && (
                 <div className="inline-flex items-center gap-1 text-orange-400/90 font-medium">
                   <span>· {message.modelUsed.split('/').pop()?.replace(/[-_]/g, ' ') || message.modelUsed}</span>
@@ -385,6 +401,11 @@ export function MasterAi2MessageBubble({
               )}
             </div>
           </div>
+        ) : message.teamResponses && message.teamResponses.length > 0 ? (
+          <CodingTeamView
+            teamResponses={message.teamResponses}
+            synthesizedContent={message.synthesizedContent}
+          />
         ) : (
           <MasterAi2Markdown content={message.content} isStreaming={isStreaming} />
         )}

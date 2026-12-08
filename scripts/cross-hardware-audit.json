@@ -1,0 +1,72 @@
+[
+  {
+    "tier": "4 GB Low-Resource Laptop",
+    "type": "Simulation (Kernel Calibrated)",
+    "totalRamGB": 4,
+    "target30GB": 1.2,
+    "floorGB": 3.04,
+    "floorPct": 76,
+    "safeTargetGB": 3.24,
+    "safeTargetPct": 81,
+    "achievedGB": 3.24,
+    "achievedPct": 81,
+    "targetStatus": "UNACHIEVABLE",
+    "technicalReason": "Requested 30% (1.2 GB) < Theoretical Floor (3.04 GB / 76%). Windows base (2.4 GB) + workload (0.8 GB) cannot be evicted without hard page faults or BSOD."
+  },
+  {
+    "tier": "8 GB Mainstream Laptop",
+    "type": "Simulation (Kernel Calibrated)",
+    "totalRamGB": 8,
+    "target30GB": 2.4,
+    "floorGB": 4.6,
+    "floorPct": 57,
+    "safeTargetGB": 4.96,
+    "safeTargetPct": 62,
+    "achievedGB": 4.96,
+    "achievedPct": 62,
+    "targetStatus": "UNACHIEVABLE",
+    "technicalReason": "Requested 30% (2.4 GB) < Theoretical Floor (4.6 GB / 57%). Windows base (3 GB) + workload (2 GB) cannot be evicted without hard page faults or BSOD."
+  },
+  {
+    "tier": "16 GB Balanced Host (Real Hardware)",
+    "type": "REAL PHYSICAL HARDWARE",
+    "totalRamGB": 15.64,
+    "target30GB": 4.69,
+    "floorGB": 9.79,
+    "floorPct": 63,
+    "safeTargetGB": 10.64,
+    "safeTargetPct": 68,
+    "achievedGB": 9.7,
+    "achievedPct": 62,
+    "targetStatus": "UNACHIEVABLE",
+    "technicalReason": "Requested 30% (4.69 GB) < Theoretical Floor (9.79 GB / 63%). Windows base (3.52 GB) + workload (6.27 GB) cannot be evicted without hard page faults or BSOD."
+  },
+  {
+    "tier": "32 GB Performance Workstation",
+    "type": "Simulation (Kernel Calibrated)",
+    "totalRamGB": 32,
+    "target30GB": 9.6,
+    "floorGB": 8.2,
+    "floorPct": 26,
+    "safeTargetGB": 16,
+    "safeTargetPct": 50,
+    "achievedGB": 8.96,
+    "achievedPct": 28,
+    "targetStatus": "ACHIEVED",
+    "technicalReason": "Requested 30% (9.6 GB) >= Theoretical Floor (8.2 GB / 26%). High RAM capacity provides sufficient headroom to maintain 30% or lower."
+  },
+  {
+    "tier": "64 GB Enterprise Workstation",
+    "type": "Simulation (Kernel Calibrated)",
+    "totalRamGB": 64,
+    "target30GB": 19.2,
+    "floorGB": 12.2,
+    "floorPct": 19,
+    "safeTargetGB": 32,
+    "safeTargetPct": 50,
+    "achievedGB": 17.92,
+    "achievedPct": 28,
+    "targetStatus": "ACHIEVED",
+    "technicalReason": "Requested 30% (19.2 GB) >= Theoretical Floor (12.2 GB / 19%). High RAM capacity provides sufficient headroom to maintain 30% or lower."
+  }
+]

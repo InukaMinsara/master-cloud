@@ -54,6 +54,12 @@ const SECRET_PATTERNS = [
     name: 'Hardcoded Secret Assignment',
     regex: /(?:botToken|apiSecret|secretKey|serviceRoleKey)\s*[:=]\s*['"][a-zA-Z0-9_\-]{32,}['"]/gi,
     description: 'Direct variable assignment of high-entropy secrets'
+  },
+  {
+    id: 'HARDCODED_PASSWORD_LITERAL',
+    name: 'Hardcoded Backdoor Credential',
+    regex: /(?:arduino2024|mastercloud10tb)/gi,
+    description: 'Hardcoded default/admin password literal prohibited by Zero Trust policy'
   }
 ];
 
@@ -63,10 +69,14 @@ const IGNORED_PATHS = [
   'node_modules',
   'dist',
   'build',
+  'backups',
+  'backups_master_ram_pre_redesign',
   '.env.example',
   'package-lock.json',
   'expressions.txt',
-  'scripts/security-shield.mjs'
+  'scripts/security-shield.mjs',
+  'docs/MASTER_SECURITY_ARCHITECTURE.md',
+  'tests/security',
 ];
 
 function isIgnored(filePath) {
@@ -185,9 +195,78 @@ export function runSecurityShieldAudit(scanAll = false) {
   return { ok: true, violations: [] };
 }
 
+export function checkEnvViteSecretKeys() {
+  const warnings = [];
+  for (const fname of ['.env', '.env.local']) {
+    const fpath = path.join(REPO_ROOT, fname);
+    if (!fs.existsSync(fpath)) continue;
+    try {
+      const lines = fs.readFileSync(fpath, 'utf8').split(/\r?\n/);
+      lines.forEach((raw, idx) => {
+        const t = raw.trim();
+        if (!t || t.startsWith('#') || !t.includes('=')) return;
+        const eq = t.indexOf('=');
+        const k = t.slice(0, eq).trim();
+        const v = t.slice(eq + 1).trim();
+        if (v && /^VITE_.*(SECRET|TOKEN|PRIVATE_KEY|PASSWORD)/i.test(k)) {
+          warnings.push({ file: fname, line: idx + 1, key: k });
+        }
+      });
+    } catch {}
+  }
+  return warnings;
+}
+
+export function generateCycloneDxSbom() {
+  const lockPath = path.join(REPO_ROOT, 'package-lock.json');
+  const pkgPath = path.join(REPO_ROOT, 'package.json');
+  if (!fs.existsSync(pkgPath)) return null;
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const lock = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, 'utf8')) : { packages: {} };
+  const components = [];
+  for (const [pkgKey, meta] of Object.entries(lock.packages || {})) {
+    if (!pkgKey || !pkgKey.startsWith('node_modules/')) continue;
+    const name = pkgKey.replace(/^.*node_modules\//, '');
+    components.push({
+      type: 'library',
+      name,
+      version: meta.version || 'unknown',
+      purl: `pkg:npm/${encodeURIComponent(name)}@${meta.version || 'unknown'}`,
+      scope: meta.dev ? 'optional' : 'required',
+    });
+  }
+  const sbom = {
+    bomFormat: 'CycloneDX',
+    specVersion: '1.5',
+    version: 1,
+    metadata: {
+      timestamp: new Date().toISOString(),
+      component: { type: 'application', name: pkg.name || 'master-cloud', version: pkg.version || '1.0.0' },
+    },
+    components,
+  };
+  const outPath = path.join(REPO_ROOT, 'docs', 'security-sbom.cdx.json');
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, JSON.stringify(sbom, null, 2), 'utf8');
+  return { outPath, count: components.length };
+}
+
 // CLI entry point
 const isAll = process.argv.includes('--all');
+const wantSbom = process.argv.includes('--sbom');
 const result = runSecurityShieldAudit(isAll);
+const envWarnings = checkEnvViteSecretKeys();
+if (envWarnings.length > 0) {
+  console.log('\x1b[33m⚠️  LOCAL .env HYGIENE WARNINGS (Server-only secret keys must not carry VITE_ prefix):\x1b[0m');
+  for (const w of envWarnings) {
+    console.log(`   - ${w.file}:${w.line} (${w.key}) — rename off VITE_ prefix & rotate secret.`);
+  }
+  console.log('');
+}
+if (wantSbom) {
+  const sbomInfo = generateCycloneDxSbom();
+  if (sbomInfo) console.log(`\x1b[32m✔ Generated CycloneDX SBOM (${sbomInfo.count} packages) -> ${sbomInfo.outPath}\x1b[0m`);
+}
 if (!result.ok) {
   process.exit(1);
 } else {

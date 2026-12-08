@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://xswzuvrqunythchaesvm.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhzd3p1dnJxdW55dGhjaGFlc3ZtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAzMjE0NTIsImV4cCI6MjEwNTg5NzQ1Mn0.B6vbrhbKW2H7kfUAzG2sgLF1ZAGMKAianLR7r4zMPeI';
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string) || '';
+const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string) || '';
 
 export const isSupabaseConfigured = Boolean(
   supabaseUrl &&

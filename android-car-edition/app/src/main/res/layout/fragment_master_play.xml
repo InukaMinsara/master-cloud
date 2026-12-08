@@ -1,0 +1,407 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_root"
+    android:orientation="horizontal"
+    android:padding="10dp">
+
+    <!-- Left Now Playing & Equalizer / Visualizer Deck -->
+    <com.google.android.material.card.MaterialCardView
+        android:layout_width="310dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="10dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="MASTER PLAY · AUDIO SYSTEM"
+                android:textColor="@color/accent_cyan"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/imgPlayCoverArt"
+                    android:layout_width="68dp"
+                    android:layout_height="68dp"
+                    android:layout_marginEnd="10dp"
+                    android:background="@color/bg_root"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/ic_nav_play" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtPlayTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:text="Select a track"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtPlayArtist"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="USB · Local · Drive · Bluetooth"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <com.mastercloud.car.ui.widgets.AudioVisualizerView
+                android:id="@+id/playVisualizer"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="10dp" />
+
+            <SeekBar
+                android:id="@+id/seekPlayProgress"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:layout_marginTop="4dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/txtPlayPos"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="00:00"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/txtPlayDur"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="00:00"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Transport Controls -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/btnPlayPrev"
+                    android:layout_width="52dp"
+                    android:layout_height="52dp"
+                    android:background="@drawable/bg_pill"
+                    android:contentDescription="Previous"
+                    android:src="@drawable/ic_prev"
+                    app:tint="@color/text_primary" />
+
+                <ImageButton
+                    android:id="@+id/btnPlayToggle"
+                    android:layout_width="64dp"
+                    android:layout_height="56dp"
+                    android:layout_marginHorizontal="12dp"
+                    android:background="@drawable/bg_nav_item"
+                    android:contentDescription="Play or Pause"
+                    android:src="@drawable/ic_play"
+                    app:tint="@color/accent_cyan" />
+
+                <ImageButton
+                    android:id="@+id/btnPlayNext"
+                    android:layout_width="52dp"
+                    android:layout_height="52dp"
+                    android:background="@drawable/bg_pill"
+                    android:contentDescription="Next"
+                    android:src="@drawable/ic_next"
+                    app:tint="@color/text_primary" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayShuffle"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="Shuffle" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayRepeat"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="Repeat" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayEq"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:text="EQ" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayFavCurrent"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="★ Favorite" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPlayLyrics"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:text="Lyrics" />
+            </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Right Library Browser (Tabs + Search + List) -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayLocalUsb"
+                    style="@style/Widget.MasterCloud.CarButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Songs / USB" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayDrive"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Drive" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayOnline"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Radio / Online" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayAlbums"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Albums" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayArtists"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Artists" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayPlaylists"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Playlists" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayFavorites"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Favorites" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayRecent"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Recent" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tabPlayQueue"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:text="Queue" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/edtPlaySearch"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill"
+                android:hint="Search local, USB, Drive, Audius or Radio..."
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:paddingHorizontal="12dp"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_muted"
+                android:textSize="13sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPlaySearchGo"
+                style="@style/Widget.MasterCloud.CarButton"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginEnd="4dp"
+                android:text="Go" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPlayCreatePlaylist"
+                style="@style/Widget.MasterCloud.CarButton.Outlined"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:text="+ Playlist" />
+        </LinearLayout>
+
+        <!-- Original MASTER PLAY Discover Moods Bar -->
+        <HorizontalScrollView
+            android:id="@+id/scrollPlayMoods"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/chipMoodDriving"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Driving"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/chipMoodChill"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Chill"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/chipMoodLofi"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Lo-Fi"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/chipMoodJazz"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Night Jazz"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/chipMoodElectronic"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="4dp"
+                    android:text="Electronic"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/chipMoodFocus"
+                    style="@style/Widget.MasterCloud.CarButton.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:text="Focus"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvPlayList"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+</LinearLayout>

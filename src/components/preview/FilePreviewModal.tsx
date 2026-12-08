@@ -12,8 +12,17 @@ import {
   FileText,
   Music,
   Video as VideoIcon,
+  Camera,
+  Compass,
+  PenTool,
+  BookOpen,
+  ListTodo,
+  Calendar,
+  FilePenLine,
   FileSpreadsheet,
   Presentation,
+  Palette,
+  Globe,
   Copy,
   Check,
   ExternalLink,
@@ -29,7 +38,6 @@ import {
   Maximize2,
   Minimize2,
 } from 'lucide-react';
-import { VgpuService } from '@/services/vgpuService';
 import { usePreviewStore, PreviewQuality, QUALITY_OPTIONS } from '@/stores/previewStore';
 import { useUIStore } from '@/stores/uiStore';
 import { Button } from '@/components/ui/button';
@@ -137,7 +145,6 @@ export function FilePreviewModal() {
 
     const loadData = async () => {
       try {
-        VgpuService.acceleratePreview(activeFile);
         const category = getFileCategory(activeFile.mime_type, activeFile.extension);
         const ext = activeFile.extension.toLowerCase();
 
@@ -236,7 +243,7 @@ export function FilePreviewModal() {
           if (
             category === 'code' ||
             category === 'document' ||
-            ['txt', 'json', 'yaml', 'yml', 'csv', 'md', 'xml', 'xlsx', 'xls', 'msheet', 'docx', 'doc', 'mdoc', 'pptx', 'mslide'].includes(ext)
+            ['txt', 'json', 'yaml', 'yml', 'csv', 'md', 'xml', 'xlsx', 'xls', 'msheet', 'docx', 'doc', 'mdoc', 'pptx', 'mslide', 'mdraw', 'mform', 'msite', 'mvid', 'mpic'].includes(ext)
           ) {
             try {
               const text = await blob.text();
@@ -493,6 +500,16 @@ export function FilePreviewModal() {
   const isSpreadsheet = ['xlsx', 'xls', 'csv', 'msheet', 'mexcel'].includes(ext);
   const isDoc = ['docx', 'doc', 'mdoc', 'mword'].includes(ext);
   const isPresentation = ['pptx', 'ppt', 'mslide'].includes(ext);
+  const isDrawing = ['mdraw', 'svg'].includes(ext);
+  const isSite = ext === 'msite';
+  const isVidsProject = ext === 'mvid';
+  const isPicsProject = ext === 'mpic';
+  const isMapsProject = ext === 'mmap';
+  const isWhiteboardProject = ext === 'mboard';
+  const isNotesProject = ext === 'mnote';
+  const isTasksProject = ext === 'mtask';
+  const isCalendarProject = ext === 'mcal' || ext === 'ics';
+  const isPdfProject = ext === 'mpdf';
   const isCodeOrText = category === 'code' || ['txt', 'md', 'json', 'yaml', 'yml', 'xml', 'log', 'sh', 'sql', 'js', 'ts', 'tsx'].includes(ext);
 
   // Parse CSV/spreadsheet rows if available - called unconditionally
@@ -518,9 +535,6 @@ export function FilePreviewModal() {
           </Badge>
           <span className="text-xs text-white/50 hidden sm:inline">
             ({formatBytes(activeFile.size_bytes)})
-          </span>
-          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hidden sm:inline-flex items-center gap-1">
-            <Zap className="w-2.5 h-2.5" /> 50x vGPU
           </span>
           {fileList.length > 1 && (
             <span className="text-xs text-white/40 hidden md:inline">
@@ -711,16 +725,41 @@ export function FilePreviewModal() {
                     )}
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    closePreview();
+                    navigate(`/canvas/pics?fileId=${activeFile.id}`);
+                  }}
+                  className="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-indigo-500 hover:bg-indigo-400 text-white flex items-center gap-1 transition-all cursor-pointer"
+                  title="Edit Photo in Master Pics (Photoshop + Lightroom + Imagen AI)"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>Edit in Master Pics</span>
+                </button>
               </div>
             )}
           </div>
         ) : (ext === 'pdf' || activeFile.mime_type.includes('pdf')) && blobUrl ? (
-          /* ── 2. PDF VIEWER ── */
-          <div className="w-full max-w-5xl h-[80vh] rounded-2xl bg-white overflow-hidden shadow-2xl flex flex-col border border-white/10">
+          /* ── 2. PDF VIEWER WITH MASTER PDF EDITOR LAUNCHER ── */
+          <div className="w-full max-w-5xl h-[82vh] rounded-2xl bg-white overflow-hidden shadow-2xl flex flex-col border border-white/10">
+            <div className="flex items-center justify-between px-4 py-2 bg-slate-900 text-white text-xs">
+              <span className="font-semibold truncate max-w-md">{activeFile.name}</span>
+              <Button
+                variant="default"
+                onClick={() => {
+                  closePreview();
+                  navigate(`/canvas/pdf?fileId=${activeFile.id}`);
+                }}
+                className="h-7 rounded-lg px-3 text-xs font-bold gap-1.5 bg-red-600 hover:bg-red-700 text-white"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Edit in Master PDF
+              </Button>
+            </div>
             <iframe
               src={blobUrl}
               title={activeFile.name}
-              className="w-full h-full border-none"
+              className="w-full flex-1 border-none"
             />
           </div>
         ) : category === 'video' ? (
@@ -944,6 +983,18 @@ export function FilePreviewModal() {
                   {parsedRows.length} rows previewed
                 </Badge>
               </div>
+              <Button
+                size="sm"
+                variant="default"
+                onClick={() => {
+                  closePreview();
+                  navigate(`/canvas/sheets?fileId=${activeFile.id}`);
+                }}
+                className="h-7 text-xs bg-[#107c41] hover:bg-[#0c6132] text-white gap-1.5"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Open in Master Sheets</span>
+              </Button>
             </div>
 
             {/* Grid Table */}
@@ -987,6 +1038,18 @@ export function FilePreviewModal() {
                 <FileText className="h-4 w-4 text-blue-500" />
                 <span>Master Docs Reader View</span>
               </div>
+              <Button
+                size="sm"
+                variant="default"
+                onClick={() => {
+                  closePreview();
+                  navigate(`/canvas/docs?fileId=${activeFile.id}`);
+                }}
+                className="h-7 text-xs bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Open in Master Docs</span>
+              </Button>
             </div>
             <div className="flex-1 overflow-auto p-8 sm:p-12 bg-background/50 leading-relaxed font-sans text-sm text-foreground space-y-4">
               <h2 className="text-xl font-bold tracking-tight pb-2 border-b border-border">{activeFile.name}</h2>
@@ -1015,6 +1078,232 @@ export function FilePreviewModal() {
             <pre className="flex-1 p-4 font-mono text-xs overflow-auto bg-secondary/20 whitespace-pre-wrap select-text leading-5">
               {textContent}
             </pre>
+          </div>
+        ) : isDrawing ? (
+          /* ── MASTER DRAW VECTOR WORKBOOK CARD ── */
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-pink-500/20 text-[#ec4899] flex items-center justify-center shadow-lg">
+              <Palette className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Draw Vector & Diagram Workbook ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/draw?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#db2777] hover:bg-[#be185d] text-white"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Draw
+            </Button>
+          </div>
+        ) : isSite ? (
+          /* ── MASTER SITES WEBSITE PORTAL CARD ── */
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-cyan-500/20 text-[#0891b2] flex items-center justify-center shadow-lg">
+              <Globe className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Sites Portal Project ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/sites?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#0891b2] hover:bg-[#0e7490] text-white"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Sites
+            </Button>
+          </div>
+        ) : isVidsProject ? (
+          /* ── MASTER VIDS TIMELINE PROJECT CARD ── */
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-cyan-400/20 text-[#06b6d4] flex items-center justify-center shadow-lg">
+              <VideoIcon className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Vids Multi-Track Edit ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/vids?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#06b6d4] hover:bg-[#0891b2] text-slate-950"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Vids
+            </Button>
+          </div>
+        ) : isPicsProject ? (
+          /* ── MASTER PICS LAYERED DESIGN PROJECT CARD ── */
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-indigo-500/20 text-[#818cf8] flex items-center justify-center shadow-lg">
+              <Camera className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Pics Photoshop &amp; Lightroom Project ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/pics?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#6366f1] hover:bg-[#4f46e5] text-white"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Pics
+            </Button>
+          </div>
+        ) : isMapsProject ? (
+          /* ── MASTER MAPS EXTREME GEOSPATIAL PROJECT CARD ── */
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-emerald-500/20 text-[#10b981] flex items-center justify-center shadow-lg">
+              <Compass className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Maps Extreme 3D &amp; GIS Project ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/maps?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#10b981] hover:bg-[#059669] text-slate-950"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Maps
+            </Button>
+          </div>
+        ) : isWhiteboardProject ? (
+          /* ── MASTER WHITEBOARD COLLABORATIVE BOARD CARD ── */
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-amber-500/20 text-[#f59e0b] flex items-center justify-center shadow-lg">
+              <PenTool className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Whiteboard Collaborative Board ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/whiteboard?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#f59e0b] hover:bg-[#d97706] text-slate-950"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Whiteboard
+            </Button>
+          </div>
+        ) : isNotesProject ? (
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-indigo-500/20 text-[#4f46e5] flex items-center justify-center shadow-lg">
+              <BookOpen className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Notes Markdown Notebook ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/notes?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#4f46e5] hover:bg-[#4338ca] text-white"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Notes
+            </Button>
+          </div>
+        ) : isTasksProject ? (
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-teal-500/20 text-[#14b8a6] flex items-center justify-center shadow-lg">
+              <ListTodo className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Tasks &amp; Kanban Project ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/tasks?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#14b8a6] hover:bg-[#0d9488] text-slate-950"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Tasks
+            </Button>
+          </div>
+        ) : isCalendarProject ? (
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-rose-500/20 text-[#e11d48] flex items-center justify-center shadow-lg">
+              <Calendar className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master Calendar Schedule ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/calendar?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#e11d48] hover:bg-[#be123c] text-white"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master Calendar
+            </Button>
+          </div>
+        ) : isPdfProject ? (
+          <div className="flex flex-col items-center justify-center p-8 text-center max-w-md bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl space-y-4">
+            <div className="h-20 w-20 rounded-2xl bg-red-500/20 text-[#dc2626] flex items-center justify-center shadow-lg">
+              <FilePenLine className="h-10 w-10" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white truncate max-w-xs">{activeFile.name}</h3>
+              <p className="text-xs text-white/60 mt-1">
+                Master PDF Editable Project ({formatBytes(activeFile.size_bytes)})
+              </p>
+            </div>
+            <Button
+              variant="default"
+              onClick={() => {
+                closePreview();
+                navigate(`/canvas/pdf?fileId=${activeFile.id}`);
+              }}
+              className="rounded-xl px-6 text-xs font-bold gap-2 bg-[#dc2626] hover:bg-[#b91c1c] text-white"
+            >
+              <ExternalLink className="h-4 w-4" /> Open in Master PDF
+            </Button>
           </div>
         ) : (
           /* ── 8. GENERIC HIGH-FIDELITY FILE CARD ── */

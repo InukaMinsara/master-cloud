@@ -6,40 +6,21 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { toast } from 'sonner';
+import { isMasterCloudDesktopApp } from '@/services/desktopBridge';
 
 export function LoginPage() {
+  const isDesktopExe = isMasterCloudDesktopApp();
   const navigate = useNavigate();
-  const { login, loginWithGoogle, loginWithOAuth } = useAuthStore();
+  const { login, loginWithOAuth } = useAuthStore();
 
   const [isLoading, setIsLoading] = useState(false);
   const [showEmailLogin, setShowEmailLogin] = useState(true);
   const [showGoogleModal, setShowGoogleModal] = useState(false);
-  const [customGoogleEmail, setCustomGoogleEmail] = useState('');
 
   // Email form state
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-
-  const handleInstantGoogleLogin = async (targetEmail: string, displayName?: string) => {
-    setIsLoading(true);
-    try {
-      const res = await loginWithGoogle(targetEmail, displayName);
-      if (res.success) {
-        toast.success(`Signed in with Google as ${targetEmail}! 10 TB Activated.`);
-        setShowGoogleModal(false);
-        if (targetEmail.toLowerCase() === 'immaster2024@gmail.com' || targetEmail.toLowerCase().startsWith('admin@')) {
-          navigate('/admin');
-        } else {
-          navigate('/drive');
-        }
-      } else {
-        toast.error(res.error || 'Google login failed');
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   const handleNativeOAuthRedirect = async () => {
     setIsLoading(true);
@@ -69,7 +50,9 @@ export function LoginPage() {
       const res = await login(email.trim(), password);
       if (res.success) {
         toast.success('Welcome back to MASTER CLOUD!');
-        if (res.user?.role === 'admin' || email.trim().toLowerCase().startsWith('admin@')) {
+        if (isDesktopExe) {
+          navigate('/drive');
+        } else if (res.user?.role === 'admin') {
           navigate('/admin');
         } else {
           navigate('/drive');
@@ -84,20 +67,20 @@ export function LoginPage() {
 
   return (
     <div className="relative min-h-screen flex items-center justify-center p-4 bg-background select-none overflow-hidden">
-      {/* 3D Ambient Glowing Gradient Background Orbs */}
-      <div className="absolute top-1/4 -left-32 w-96 h-96 bg-primary/25 rounded-full blur-[130px] pointer-events-none animate-pulse" />
-      <div className="absolute bottom-1/4 -right-32 w-96 h-96 bg-blue-600/20 rounded-full blur-[140px] pointer-events-none" />
-      <div className="absolute -top-20 right-1/4 w-80 h-80 bg-purple-600/15 rounded-full blur-[150px] pointer-events-none" />
+      {/* 3D Ambient Glowing Gradient Background Orbs (static to avoid continuous GPU blur recomputation) */}
+      <div className="absolute top-1/4 -left-32 w-96 h-96 bg-primary/25 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-1/4 -right-32 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute -top-20 right-1/4 w-80 h-80 bg-purple-600/15 rounded-full blur-3xl pointer-events-none" />
 
       {/* Subtle 3D Perspective Floating Badges (Desktop) */}
-      <div className="hidden lg:block absolute left-12 top-24 pointer-events-none animate-bounce" style={{ animationDuration: '4s' }}>
-        <div className="flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-card/60 backdrop-blur-xl border border-white/10 shadow-xl shadow-black/5 text-xs font-semibold text-foreground">
+      <div className="hidden lg:block absolute left-12 top-24 pointer-events-none">
+        <div className="flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-card/85 border border-white/10 shadow-xl shadow-black/5 text-xs font-semibold text-foreground">
           <Sparkles className="h-4 w-4 text-primary" />
           <span>10 TB Free Storage Activated</span>
         </div>
       </div>
-      <div className="hidden lg:block absolute right-12 bottom-24 pointer-events-none animate-bounce" style={{ animationDuration: '5s' }}>
-        <div className="flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-card/60 backdrop-blur-xl border border-white/10 shadow-xl shadow-black/5 text-xs font-semibold text-foreground">
+      <div className="hidden lg:block absolute right-12 bottom-24 pointer-events-none">
+        <div className="flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-card/85 border border-white/10 shadow-xl shadow-black/5 text-xs font-semibold text-foreground">
           <ShieldCheck className="h-4 w-4 text-emerald-500" />
           <span>Zero-Disk Cloud Footprint</span>
         </div>
@@ -106,7 +89,7 @@ export function LoginPage() {
       <div className="relative z-10 w-full max-w-md space-y-6">
         {/* Brand Header */}
         <div className="text-center space-y-2">
-          <Link to="/" className="inline-flex items-center gap-3 group">
+          <Link to={isDesktopExe ? '/login' : '/'} className="inline-flex items-center gap-3 group">
             <div className="relative">
               <div className="absolute -inset-1 rounded-2xl bg-gradient-to-r from-primary to-blue-600 opacity-40 blur-sm group-hover:opacity-75 transition duration-300" />
               <img
@@ -119,7 +102,7 @@ export function LoginPage() {
           <div className="flex items-center justify-center gap-2 pt-1">
             <h1 className="text-2xl sm:text-3xl font-black text-foreground tracking-tight">MASTER CLOUD</h1>
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-primary/10 text-primary border border-primary/25 shadow-sm">
-              10 TB FREE
+              {isDesktopExe ? 'DESKTOP EXE • 10 TB' : '10 TB FREE'}
             </span>
           </div>
           <p className="text-xs text-muted-foreground max-w-xs mx-auto">
@@ -175,29 +158,12 @@ export function LoginPage() {
               </span>
             </div>
 
-            {/* Admin Fast-Fill Shortcut */}
-            <div className="flex items-center justify-between p-2.5 rounded-2xl bg-secondary/40 border border-border/60">
+            {/* Zero Trust Standard Email & Password Form */}
+            <div className="flex items-center justify-between p-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-700 dark:text-emerald-300">
               <div className="flex items-center gap-2">
-                <div className="h-7 w-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs">
-                  IM
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-foreground">Inuka Minsara (Master Admin)</p>
-                  <p className="text-[10px] text-muted-foreground">immaster2024@gmail.com</p>
-                </div>
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span>Zero Trust Authentication Enforced — Verify with OAuth 2.0 or Password + MFA</span>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setEmail('immaster2024@gmail.com');
-                  setPassword('arduino2024');
-                  handleInstantGoogleLogin('immaster2024@gmail.com', 'Inuka Minsara');
-                }}
-                className="h-7 text-[10px] rounded-lg px-2.5 font-bold"
-              >
-                1-Click Login
-              </Button>
             </div>
 
             <form onSubmit={handleEmailSubmit} className="space-y-3.5">
@@ -293,67 +259,33 @@ export function LoginPage() {
         </DialogHeader>
 
         <div className="space-y-4 pt-2">
-          {/* Option 1: Inuka Minsara */}
-          <div
-            onClick={() => handleInstantGoogleLogin('immaster2024@gmail.com', 'Inuka Minsara')}
-            className="flex items-center justify-between p-3.5 rounded-2xl border border-border/80 hover:border-primary/80 bg-secondary/30 hover:bg-secondary/60 cursor-pointer transition-all duration-200 group"
-          >
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-full bg-gradient-to-tr from-primary to-blue-500 text-white font-bold flex items-center justify-center text-sm shadow-sm">
-                IM
-              </div>
-              <div>
-                <p className="text-xs font-bold text-foreground group-hover:text-primary transition-colors">Inuka Minsara</p>
-                <p className="text-[11px] text-muted-foreground">immaster2024@gmail.com</p>
-              </div>
-            </div>
-            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/25">
-              MASTER ADMIN
-            </span>
-          </div>
-
-          {/* Option 2: Custom Google Email */}
-          <div className="p-3.5 rounded-2xl border border-border bg-card space-y-2.5">
-            <label className="text-[11px] font-bold text-foreground flex items-center gap-1.5">
-              <User className="h-3.5 w-3.5 text-primary" />
-              <span>Use Another Google Account</span>
-            </label>
-            <div className="flex gap-2">
-              <Input
-                type="email"
-                placeholder="yourname@gmail.com"
-                value={customGoogleEmail}
-                onChange={(e) => setCustomGoogleEmail(e.target.value)}
-                className="h-9 text-xs rounded-xl"
-              />
-              <Button
-                size="sm"
-                onClick={() => {
-                  if (!customGoogleEmail.trim()) {
-                    toast.error('Please enter a valid Google email address');
-                    return;
-                  }
-                  handleInstantGoogleLogin(customGoogleEmail.trim());
-                }}
-                className="h-9 text-xs rounded-xl px-4"
-              >
-                Sign In
-              </Button>
-            </div>
-            <p className="text-[10px] text-muted-foreground">
-              Allocates an isolated, fresh 10 TB storage drive for this email address.
+          <div className="p-3.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 text-xs text-muted-foreground space-y-2">
+            <p className="font-semibold text-foreground flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 text-emerald-500" />
+              <span>Verified Google OAuth 2.0 Authentication</span>
+            </p>
+            <p className="text-[11px]">
+              For Zero Trust security, instant passwordless account impersonation has been disabled. Continue with verified Google OAuth 2.0 or sign in using your verified email and password.
             </p>
           </div>
 
-          {/* Option 3: Native OAuth with origin advice */}
+          <Button
+            type="button"
+            onClick={handleNativeOAuthRedirect}
+            disabled={isLoading}
+            className="w-full h-11 rounded-xl font-bold text-xs"
+          >
+            {isLoading ? 'Redirecting to Google OAuth...' : 'Sign in securely with Google OAuth 2.0'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setShowGoogleModal(false)}
+            className="w-full h-10 rounded-xl text-xs"
+          >
+            Use Email &amp; Password instead
+          </Button>
           <div className="pt-1 border-t border-border/50">
-            <button
-              type="button"
-              onClick={handleNativeOAuthRedirect}
-              className="w-full text-center text-xs text-muted-foreground hover:text-foreground font-medium py-1.5 transition-colors"
-            >
-              Or open Google Cloud OAuth popup &rarr;
-            </button>
             <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[10px] text-muted-foreground space-y-1">
               <p className="font-semibold text-amber-500 flex items-center gap-1">
                 <AlertTriangle className="h-3 w-3" />

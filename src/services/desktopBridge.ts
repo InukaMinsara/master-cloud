@@ -10,6 +10,43 @@
  * ─────────────────────────────────────────────────────────────
  */
 
+export function isMasterCloudDesktopApp(): boolean {
+  return typeof window !== 'undefined' && Boolean((window as any).masterCloudDesktop);
+}
+
+export interface DesktopComputeLaunchResult {
+  ok: boolean;
+  alive?: boolean;
+  alreadyRunning?: boolean;
+  port?: number;
+  token?: string;
+  error?: string;
+}
+
+export async function ensureDesktopComputeEngine(): Promise<DesktopComputeLaunchResult> {
+  if (typeof window === 'undefined') return { ok: false, error: 'Not in browser' };
+  const desktop = (window as any).masterCloudDesktop;
+  if (!desktop || typeof desktop.ensureComputeEngine !== 'function') {
+    return { ok: false, error: 'Not running inside Master Cloud Desktop' };
+  }
+  try {
+    return await desktop.ensureComputeEngine();
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'IPC call failed' };
+  }
+}
+
+export async function getDesktopComputeToken(): Promise<string> {
+  if (typeof window === 'undefined') return '';
+  const desktop = (window as any).masterCloudDesktop;
+  if (!desktop || typeof desktop.getComputeToken !== 'function') return '';
+  try {
+    return String((await desktop.getComputeToken()) || '');
+  } catch {
+    return '';
+  }
+}
+
 export interface DesktopCompanionStatus {
   isDesktopRunning: boolean;
   version: string;

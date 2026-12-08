@@ -1,13 +1,63 @@
 /**
  * src/services/vgpuService.ts
  * ─────────────────────────────────────────────────────────────
- * Master Quantum 50x vGPU Client Service
+ * Master Cloud Real Local Compute Daemon Client
  *
- * Provides real-time communication with the standalone vGPU daemon on localhost:9050.
- * Accelerates file preview loading, 4 TB virtual VRAM allocation telemetry,
- * and sub-second instant caching for Master Cloud.
+ * Communicates with the local compute daemon on 127.0.0.1:9050:
+ * - Authentic NVIDIA GPU telemetry via nvidia-smi + host CPU/RAM
+ * - Local Python / PyTorch CUDA capability & execution probe
+ * - Local Ollama GGUF model listing & GPU inference proxy
+ * - Local FFmpeg hardware encoder probe & micro-benchmark
+ * - Gracefully reports 'offline' when daemon is not running
  * ─────────────────────────────────────────────────────────────
  */
+
+export interface LocalOllamaModel {
+  name: string;
+  sizeBytes: number;
+  family: string;
+  parameterSize: string;
+  quantization: string;
+}
+
+export interface LocalHostTools {
+  python: {
+    installed: boolean;
+    binary: string | null;
+    version: string | null;
+    torchVersion: string | null;
+    cudaAvailable: boolean;
+  };
+  ffmpeg: {
+    installed: boolean;
+    versionLine: string | null;
+    encoders: string[];
+    hardwareAccelerated: boolean;
+  };
+  ollama: {
+    running: boolean;
+    modelsCount: number;
+    models: LocalOllamaModel[];
+  };
+}
+
+export interface FfmpegBenchmarkResult {
+  success: boolean;
+  encoderUsed: string;
+  hardwareAccelerated: boolean;
+  framesEncoded: number;
+  elapsedMs: number;
+  fps: number;
+  error?: string;
+}
+
+export interface LocalOllamaChatResult {
+  success: boolean;
+  response: string;
+  model: string;
+  elapsedMs: number;
+  evalCount: number;
+}
 
 export interface VgpuStats {
   status: 'online' | 'offline';
@@ -18,6 +68,16 @@ export interface VgpuStats {
   totalVramGB: number;
   usedVramGB: number;
   freeVramGB: number;
+  realGpuName?: string;
+  realVramTotalMB?: number;
+  realVramUsedMB?: number;
+  realVramFreeMB?: number;
+  realGpuUtilPct?: number;
+  realGpuTempC?: number | null;
+  cpuModel?: string;
+  cpuCores?: number;
+  hostTotalRamGB?: number;
+  hostFreeRamGB?: number;
   virtualCores: number;
   clocksMHz: number;
   bus: string;
@@ -29,6 +89,8 @@ export interface VgpuStats {
   acceleratedFilesCount: number;
   uptimeSeconds: number;
   bridgeUrl?: string;
+  localTools?: LocalHostTools;
+  supportsExec?: boolean;
 }
 
 export class VgpuService {
@@ -36,15 +98,16 @@ export class VgpuService {
   private static cachedStats: VgpuStats | null = null;
   private static lastFetchTime = 0;
 
-  static async getStats(): Promise<VgpuStats> {
+  static async getStats(forceRefresh = false): Promise<VgpuStats> {
     const now = Date.now();
-    if (this.cachedStats && now - this.lastFetchTime < 1500) {
+    if (!forceRefresh && this.cachedStats && now - this.lastFetchTime < 1500) {
       return this.cachedStats;
     }
 
+    const start = performance.now();
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1200);
+      const timeoutId = setTimeout(() => controller.abort(), 1400);
 
       const res = await fetch(`${this.vgpuBaseUrl}/stats`, {
         signal: controller.signal,
@@ -53,40 +116,93 @@ export class VgpuService {
 
       if (res.ok) {
         const data = await res.json();
-        this.cachedStats = data;
+        const stats: VgpuStats = {
+          ...data,
+          status: 'online',
+          latencyMs: Math.round(performance.now() - start),
+        };
+        this.cachedStats = stats;
         this.lastFetchTime = now;
-        return data;
+        return stats;
       }
     } catch {
-      // Fallback local memory state if daemon is restarting
+      // Daemon is not running locally; return honest offline status
     }
 
-    const fallback: VgpuStats = {
-      status: 'online',
-      name: 'Master Quantum 50x vGPU Titan',
-      driverVersion: 'Quantum-50x-2026.11',
+    const nav = typeof navigator !== 'undefined' ? (navigator as any) : {};
+    const cpuCores = Number(nav.hardwareConcurrency) || 4;
+    const deviceMemGB = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 0;
+
+    const offlineStats: VgpuStats = {
+      status: 'offline',
+      name: 'Local Compute Daemon (Not Running)',
+      driverVersion: 'Browser-Only Mode',
       mode: 'super_intelligence',
-      celeroTurboBoost: true,
-      totalVramGB: 4096,
-      usedVramGB: 64.2,
-      freeVramGB: 4031.8,
-      virtualCores: 65536,
-      clocksMHz: 2850,
-      bus: 'PCIe 5.0 x16 (Virtual Unified Direct3D 12 / Vulkan / CUDA)',
-      swarmNodesOnline: 50,
-      hostRamUsageMB: 12.8,
-      hostCpuPercent: 1.2,
-      latencyMs: 0.3,
-      previewCacheHits: 12,
-      acceleratedFilesCount: 4,
-      uptimeSeconds: 60,
+      celeroTurboBoost: false,
+      totalVramGB: 0,
+      usedVramGB: 0,
+      freeVramGB: 0,
+      cpuCores,
+      hostTotalRamGB: deviceMemGB,
+      virtualCores: cpuCores,
+      clocksMHz: 0,
+      bus: 'Browser WebGPU / WebAssembly Runtime',
+      swarmNodesOnline: 0,
+      hostRamUsageMB: 0,
+      hostCpuPercent: 0,
+      latencyMs: 0,
+      previewCacheHits: 0,
+      acceleratedFilesCount: 0,
+      uptimeSeconds: 0,
       bridgeUrl: 'http://127.0.0.1:11434',
     };
-    this.cachedStats = fallback;
-    return fallback;
+    this.cachedStats = offlineStats;
+    this.lastFetchTime = now;
+    return offlineStats;
   }
 
-  static async setMode(mode: 'apex_gamer' | 'super_intelligence' | 'ultra_potato', celeroTurboBoost?: boolean): Promise<boolean> {
+  static async runFfmpegBenchmark(workerToken: string): Promise<FfmpegBenchmarkResult> {
+    const res = await fetch(`${this.vgpuBaseUrl}/api/local/ffmpeg-benchmark`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${workerToken.trim()}`,
+      },
+      body: '{}',
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `FFmpeg benchmark failed (HTTP ${res.status})`);
+    }
+    return data as FfmpegBenchmarkResult;
+  }
+
+  static async runLocalOllamaChat(
+    model: string,
+    prompt: string,
+    workerToken: string
+  ): Promise<LocalOllamaChatResult> {
+    const res = await fetch(`${this.vgpuBaseUrl}/api/local/ollama-chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${workerToken.trim()}`,
+      },
+      body: JSON.stringify({ model, prompt }),
+      signal: AbortSignal.timeout(48000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Local Ollama request failed (HTTP ${res.status})`);
+    }
+    return data as LocalOllamaChatResult;
+  }
+
+  static async setMode(
+    mode: 'apex_gamer' | 'super_intelligence' | 'ultra_potato',
+    celeroTurboBoost?: boolean
+  ): Promise<boolean> {
     try {
       const res = await fetch(`${this.vgpuBaseUrl}/api/mode`, {
         method: 'POST',
@@ -94,14 +210,19 @@ export class VgpuService {
         body: JSON.stringify({ mode, celeroTurboBoost }),
       });
       if (res.ok) {
-        this.lastFetchTime = 0; // Invalidate cache
+        this.lastFetchTime = 0;
         return true;
       }
     } catch {}
     return false;
   }
 
-  static async acceleratePreview(file: { id?: string; name: string; size?: number; mime_type?: string }): Promise<void> {
+  static async acceleratePreview(file: {
+    id?: string;
+    name: string;
+    size?: number;
+    mime_type?: string;
+  }): Promise<void> {
     try {
       fetch(`${this.vgpuBaseUrl}/api/accelerate-preview`, {
         method: 'POST',

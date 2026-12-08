@@ -16,8 +16,9 @@ class VirtualDriveEngine {
     this.driveLetter = 'Z';
     this.port = 8766;
     this.isMounted = false;
-    this.currentUser = 'immaster2024@gmail.com';
+    this.currentUser = '';
     this.projectRoot = path.resolve(__dirname, '..');
+    this._startingPromise = null;
   }
 
   getDrivePath() {
@@ -66,9 +67,31 @@ class VirtualDriveEngine {
     return candidates[0];
   }
 
-  async start(driveLetter = 'Z', userEmail = 'immaster2024@gmail.com') {
-    this.driveLetter = driveLetter.toUpperCase().replace(':', '');
-    this.currentUser = (userEmail || 'immaster2024@gmail.com').trim().toLowerCase();
+  async start(driveLetter = 'Z', userEmail = '') {
+    const cleanLetter = String(driveLetter || 'Z').toUpperCase().replace(':', '');
+    if (!/^[A-Z]$/.test(cleanLetter)) {
+      throw new Error('Invalid drive letter');
+    }
+    const cleanEmail = String(userEmail || this.currentUser || '').trim().toLowerCase();
+
+    if (this._startingPromise) {
+      await this._startingPromise.catch(() => {});
+      if (this.currentUser === cleanEmail && this.driveLetter === cleanLetter && this.isMounted) {
+        return true;
+      }
+    }
+
+    this._startingPromise = this._startInternal(cleanLetter, cleanEmail);
+    try {
+      return await this._startingPromise;
+    } finally {
+      this._startingPromise = null;
+    }
+  }
+
+  async _startInternal(cleanLetter, cleanEmail) {
+    this.driveLetter = cleanLetter;
+    this.currentUser = cleanEmail;
 
     const scriptPath = this.getScriptPath();
     const serverStatus = await this.fetchServerStatus();
@@ -119,6 +142,7 @@ class VirtualDriveEngine {
               PORT: String(this.port),
               DRIVE: this.driveLetter,
               USER_EMAIL: this.currentUser,
+              MASTER_DESKTOP_MANAGED: '1',
             },
           }
         );
@@ -175,9 +199,33 @@ class VirtualDriveEngine {
     }
 
     try {
+      await new Promise((resolve) => {
+        const req = http.request(
+          { hostname: '127.0.0.1', port: 5572, path: '/core/quit', method: 'POST', timeout: 800 },
+          (res) => { res.on('data', () => {}); res.on('end', () => resolve()); }
+        );
+        req.on('error', () => resolve());
+        req.on('timeout', () => { req.destroy(); resolve(); });
+        req.end();
+      });
+    } catch {}
+
+    try {
       spawnSync('subst', [`${this.driveLetter}:`, '/D'], { stdio: 'ignore' });
       spawnSync('net', ['use', `${this.driveLetter}:`, '/delete', '/y'], { stdio: 'ignore' });
-      spawnSync('taskkill', ['/IM', 'rclone.exe', '/F'], { stdio: 'ignore' });
+      // Only stop the rclone instance actively LISTENING on :5572 (Z:) so I: (90 TB) remains mounted
+      const r = spawnSync('cmd', ['/c', 'netstat -ano -p tcp'], { encoding: 'utf8' });
+      const pids = new Set();
+      for (const rawLine of (r.stdout || '').split(/\r?\n/)) {
+        const parts = rawLine.trim().split(/\s+/);
+        if (parts.length >= 5 && parts[0] === 'TCP' && parts[3] === 'LISTENING' && parts[1].endsWith(':5572')) {
+          const pid = Number(parts[4]);
+          if (Number.isInteger(pid) && pid > 0) pids.add(String(pid));
+        }
+      }
+      for (const pid of pids) {
+        spawnSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' });
+      }
     } catch {
       // ignore
     }
@@ -197,9 +245,8 @@ class VirtualDriveEngine {
   async getStatus() {
     const isDriveFound = this.isDriveActive();
     const serverTelemetry = await this.fetchServerStatus();
-    const isMasterAdmin = this.currentUser === 'immaster2024@gmail.com';
-    const usedBytes = serverTelemetry?.usedBytes ?? (isMasterAdmin ? 15691259904 : 0);
-    const fileCount = serverTelemetry?.fileCount ?? (isMasterAdmin ? 94950 : 0);
+    const usedBytes = Number.isFinite(serverTelemetry?.usedBytes) ? serverTelemetry.usedBytes : 0;
+    const fileCount = Number.isFinite(serverTelemetry?.fileCount) ? serverTelemetry.fileCount : 0;
 
     return {
       isMounted: isDriveFound,
@@ -208,8 +255,8 @@ class VirtualDriveEngine {
       usedQuotaBytes: usedBytes,
       fileCount: fileCount,
       user: this.currentUser,
-      isMasterAdmin: isMasterAdmin,
-      storageMode: 'Stream Mode (0-Byte Disk Footprint)',
+      isMasterAdmin: false,
+      storageMode: serverTelemetry ? 'Stream Mode (0-Byte Disk Footprint)' : 'Offline (Telemetry Unavailable)',
       serverUrl: `http://127.0.0.1:${this.port}`,
     };
   }

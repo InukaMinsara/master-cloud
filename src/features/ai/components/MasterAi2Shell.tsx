@@ -24,6 +24,7 @@ import { useAiChatStore } from '../stores/aiChatStore';
 import { unifiedModelEngine } from '../services/unifiedModelEngine';
 import { ContextManager } from '../services/contextManager';
 import { AiAttachment, WebSearchResult } from '../types/aiTypes';
+import { VirtualProfileService, VIRTUAL_PROFILES } from '../services/virtualProfiles';
 import { api } from '@/services/api';
 import { toast } from 'sonner';
 
@@ -33,6 +34,10 @@ export function MasterAi2Shell() {
   const getActiveConversation = useAiChatStore((s) => s.getActiveConversation);
   const selectedModelId = useAiChatStore((s) => s.selectedModelId);
   const setSelectedModelId = useAiChatStore((s) => s.setSelectedModelId);
+  const unifiedModels = useAiChatStore((s) => s.unifiedModels);
+  const profileSubModel = useAiChatStore((s) => s.profileSubModel);
+  const isCodingTeamMode = useAiChatStore((s) => s.isCodingTeamMode);
+  const selectedCodingTeamModels = useAiChatStore((s) => s.selectedCodingTeamModels);
   const isWebSearchEnabled = useAiChatStore((s) => s.isWebSearchEnabled);
   const isComparisonMode = useAiChatStore((s) => s.isComparisonMode);
   const isFailoverEnabled = useAiChatStore((s) => s.isFailoverEnabled);
@@ -100,7 +105,7 @@ export function MasterAi2Shell() {
       const activeConv = getActiveConversation();
       if (!activeConv || !text.trim()) return;
 
-      const modelToUse = overrideModelId || selectedModelId;
+      const rawModel = overrideModelId || selectedModelId;
 
       // 1. Add user message
       addUserMessage(text, attachments);
@@ -109,7 +114,111 @@ export function MasterAi2Shell() {
       const abortCtrl = new AbortController();
       abortControllerRef.current = abortCtrl;
 
-      // 3. Build messages context
+      // 3. Resolve Target Model or Handle Coding Team Mode
+      const isVirtual = VirtualProfileService.isVirtualProfile(rawModel);
+      let profileUsed: 'fast' | 'coder' | 'extreme' | null = null;
+      let modelToUse = rawModel;
+
+      if (isVirtual) {
+        profileUsed = rawModel.replace('profile:', '') as any;
+
+        // Special Mode: Coding Team Mode under Master Coder
+        if (profileUsed === 'coder' && isCodingTeamMode) {
+          const assistantMsgId = createAssistantPlaceholder();
+          const teamModels =
+            selectedCodingTeamModels.length > 0
+              ? selectedCodingTeamModels
+              : VirtualProfileService.getCodingTeamDefaultCandidates(unifiedModels);
+
+          updateAssistantContent(
+            assistantMsgId,
+            `🧑‍💻 **Coding Team In Action**: Dispatching prompt in parallel to Claude, Gemini, and GPT...`
+          );
+
+          const history = activeConv.messages;
+          const inferenceMessages = ContextManager.buildMessagesForInference(
+            history,
+            text,
+            attachments,
+            activeConv.systemPrompt,
+            'claude-3-5-sonnet-20241022'
+          );
+
+          try {
+            const promises = teamModels.map(async (mId) => {
+              const start = performance.now();
+              try {
+                const res = await fetch('/api/ai/chat', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  signal: abortCtrl.signal,
+                  body: JSON.stringify({
+                    model: mId,
+                    messages: inferenceMessages,
+                    stream: false,
+                    max_tokens: 2048,
+                  }),
+                });
+                const latency = Math.round(performance.now() - start);
+                if (!res.ok) {
+                  return {
+                    modelId: mId,
+                    modelName: mId.split('/').pop()?.replace(/[-_]/g, ' ') || mId,
+                    content: `⚠️ Provider returned HTTP ${res.status}.`,
+                    latencyMs: latency,
+                    error: `HTTP ${res.status}`,
+                  };
+                }
+                const data = await res.json();
+                const content = data?.choices?.[0]?.message?.content || data?.content?.[0]?.text || '';
+                return {
+                  modelId: mId,
+                  modelName: mId.split('/').pop()?.replace(/[-_]/g, ' ') || mId,
+                  content,
+                  latencyMs: latency,
+                };
+              } catch (err: any) {
+                return {
+                  modelId: mId,
+                  modelName: mId.split('/').pop()?.replace(/[-_]/g, ' ') || mId,
+                  content: `⚠️ Failed to reach model: ${err?.message || 'Error'}`,
+                  latencyMs: Math.round(performance.now() - start),
+                  error: err?.message,
+                };
+              }
+            });
+
+            const teamResults = await Promise.all(promises);
+            const firstValid = teamResults.find((r) => !r.error)?.content || teamResults[0]?.content || '';
+
+            finalizeAssistantMessage(
+              assistantMsgId,
+              firstValid,
+              'Coding Team (Claude + Gemini + GPT)',
+              undefined,
+              undefined,
+              'coder',
+              teamResults
+            );
+          } catch (err: any) {
+            if (!abortCtrl.signal.aborted) {
+              setAssistantError(assistantMsgId, err?.message || 'Coding Team execution error');
+            }
+          } finally {
+            setStreaming(false);
+            abortControllerRef.current = null;
+          }
+          return;
+        }
+
+        // Standard Virtual Profile Resolution
+        const sub = profileUsed ? profileSubModel[profileUsed] : undefined;
+        const resolved = VirtualProfileService.resolveModel(rawModel, unifiedModels, sub, text);
+        modelToUse = resolved.resolvedModelId;
+        toast.info(`${VIRTUAL_PROFILES[rawModel].name}: routed to ${modelToUse.split('/').pop()}`);
+      }
+
+      // 4. Build messages context for single stream
       const history = activeConv.messages;
       const inferenceMessages = ContextManager.buildMessagesForInference(
         history,
@@ -151,9 +260,10 @@ export function MasterAi2Shell() {
         finalizeAssistantMessage(
           assistantMsgId,
           result.text || accumulatedText,
-          result.modelUsed,
+          result.modelUsed || modelToUse,
           result.metrics,
-          result.webSearchResults || (webSourcesReported.length > 0 ? webSourcesReported : undefined)
+          result.webSearchResults || (webSourcesReported.length > 0 ? webSourcesReported : undefined),
+          profileUsed
         );
       } catch (err: any) {
         if (!abortCtrl.signal.aborted) {
@@ -167,6 +277,10 @@ export function MasterAi2Shell() {
     [
       getActiveConversation,
       selectedModelId,
+      unifiedModels,
+      profileSubModel,
+      isCodingTeamMode,
+      selectedCodingTeamModels,
       isWebSearchEnabled,
       isFailoverEnabled,
       generationParameters,

@@ -14,7 +14,6 @@ import {
   Zap,
   Lock,
   Cloud,
-  Gift,
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { useUIStore } from '@/stores/uiStore';
@@ -23,10 +22,10 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { api } from '@/services/api';
+import { isMasterCloudDesktopApp } from '@/services/desktopBridge';
 import { formatBytes } from '@/lib/utils';
 import { toast } from 'sonner';
 import { UserAvatar } from '@/components/common/UserAvatar';
-import { QuantumVgpuHub } from '@/components/QuantumVgpuHub';
 import { MasterRamHub } from '@/components/MasterRamHub';
 import { Cpu } from 'lucide-react';
 import { usePreviewStore, QUALITY_OPTIONS, PreviewQuality } from '@/stores/previewStore';
@@ -40,7 +39,6 @@ export function SettingsPage() {
     activeSettingsTab,
     setActiveSettingsTab,
     setSmartCleanupModalOpen,
-    setTopUpModalOpen,
   } = useUIStore();
   const navigate = useNavigate();
 
@@ -110,17 +108,20 @@ export function SettingsPage() {
     }
   };
 
+  const isDesktopExe = isMasterCloudDesktopApp();
   const tabs = [
     { id: 'account', label: 'Account Profile', icon: User },
     { id: 'security', label: 'Security & Auth', icon: Shield },
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'plan', label: '10 TB Cloud Plan', icon: HardDrive },
-    { id: 'vgpu', label: 'Quantum 50x vGPU', icon: Zap },
-    { id: 'ram', label: 'Master RAM (500 GB)', icon: Cpu },
+    ...(isDesktopExe ? [{ id: 'ram', label: 'Master RAM (4 TB)', icon: Cpu }] : []),
   ];
 
-  // Safeguard against outdated active tab keys
-  const currentTab = ['account', 'security', 'appearance', 'plan', 'vgpu', 'ram'].includes(activeSettingsTab)
+  // Safeguard against outdated or gated active tab keys
+  const allowedTabs = isDesktopExe
+    ? ['account', 'security', 'appearance', 'plan', 'ram']
+    : ['account', 'security', 'appearance', 'plan'];
+  const currentTab = allowedTabs.includes(activeSettingsTab)
     ? activeSettingsTab
     : 'account';
 
@@ -434,18 +435,6 @@ export function SettingsPage() {
                     <span className="font-bold text-emerald-500">None (100% Free)</span>
                   </div>
                 </div>
-
-                {/* Top Up Free Storage CTA */}
-                <div className="pt-2 border-t border-border/40">
-                  <Button
-                    type="button"
-                    onClick={() => setTopUpModalOpen(true)}
-                    className="w-full rounded-2xl text-xs font-bold gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-black shadow-md shadow-amber-500/10 cursor-pointer"
-                  >
-                    <Gift className="h-4 w-4" />
-                    <span>Top Up More Free Cloud Storage (+500 GB Each)</span>
-                  </Button>
-                </div>
               </div>
 
               {/* Feature Checklist */}
@@ -498,13 +487,7 @@ export function SettingsPage() {
             </div>
           )}
 
-          {currentTab === 'vgpu' && (
-            <div className="space-y-4 animate-in fade-in">
-              <QuantumVgpuHub />
-            </div>
-          )}
-
-          {currentTab === 'ram' && (
+          {isDesktopExe && currentTab === 'ram' && (
             <div className="space-y-4 animate-in fade-in">
               <MasterRamHub />
             </div>

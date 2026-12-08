@@ -23,6 +23,9 @@ const EXCLUDE_DIRS = new Set([
 
 const EXCLUDE_FILES = new Set([
   '.env',
+  '.env.local',
+  '.env.production',
+  '.env.development',
   '.rclone-mount.log',
   'tsconfig.node.tsbuildinfo',
   'tsconfig.tsbuildinfo',
@@ -30,6 +33,7 @@ const EXCLUDE_FILES = new Set([
   'cloud-manifest.safe-backup.json',
   'generated-keys.txt',
   'rclone.conf',
+  'daemon-capability-token',
 ]);
 
 function addDirectoryToZip(dirPath, zipFolder) {

@@ -96,19 +96,18 @@ class UnifiedApiService {
             email: finalEmail,
             display_name: finalDisplayName,
             avatar_url: finalAvatarUrl,
-            role: profile?.role || (finalEmail.toLowerCase() === 'immaster2024@gmail.com' || finalEmail.toLowerCase().startsWith('admin@') ? 'admin' : 'user'),
+            role: profile?.role || (user.app_metadata?.role === 'admin' ? 'admin' : 'user'),
             created_at: profile?.created_at || user.created_at,
             updated_at: new Date().toISOString(),
           };
 
-          // Always sync the accurate Google profile to the Supabase database
+          // Sync safe profile attributes only (never write role from client code)
           try {
             await supabase.from('profiles').upsert({
               id: user.id,
               email: resolvedUser.email,
               display_name: resolvedUser.display_name,
               avatar_url: resolvedUser.avatar_url,
-              role: resolvedUser.role,
               updated_at: new Date().toISOString(),
             });
           } catch (syncErr) {
@@ -129,46 +128,37 @@ class UnifiedApiService {
   async syncActiveWebSession(user: ProfileRecord | null): Promise<void> {
     if (typeof window === 'undefined') return;
     try {
+      const { getProtectedApiHeaders } = await import('@/security/MasterApiShield');
+      const secHeaders = await getProtectedApiHeaders({ 'Content-Type': 'application/json' });
       if (user) {
-        let sessToken: string | null = null;
-        let refreshTok: string | null = null;
-        try {
-          const sess = (await supabase.auth.getSession()).data?.session;
-          sessToken = sess?.access_token || null;
-          refreshTok = sess?.refresh_token || null;
-        } catch {}
-
-        const sessionPayload = {
+        // Never persist raw accessToken, refreshToken, or Supabase keys on disk or browser storage
+        const publicSessionContext = {
           email: user.email,
           displayName: user.display_name,
           role: user.role,
           id: user.id,
-          accessToken: sessToken,
-          refreshToken: refreshTok,
           timestamp: Date.now(),
         };
 
-        localStorage.setItem('master_cloud_active_session', JSON.stringify(sessionPayload));
-
         const urls = [
-          'http://127.0.0.1:8766/api/auth/active-session',
           '/api/auth/active-session',
+          'http://127.0.0.1:8766/api/auth/active-session',
         ];
         for (const u of urls) {
           fetch(u, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(sessionPayload),
+            headers: secHeaders,
+            body: JSON.stringify(publicSessionContext),
           }).catch(() => {});
         }
       } else {
         localStorage.removeItem('master_cloud_active_session');
         const urls = [
-          'http://127.0.0.1:8766/api/auth/active-session',
           '/api/auth/active-session',
+          'http://127.0.0.1:8766/api/auth/active-session',
         ];
         for (const u of urls) {
-          fetch(u, { method: 'DELETE' }).catch(() => {});
+          fetch(u, { method: 'DELETE', headers: secHeaders }).catch(() => {});
         }
       }
     } catch {
@@ -176,54 +166,143 @@ class UnifiedApiService {
     }
   }
 
-  async loginWithGoogle(
-    mockGoogleEmail?: string,
-    mockGoogleName?: string,
-    mockGoogleAvatar?: string
-  ): Promise<{ user: ProfileRecord | null; redirected?: boolean; error?: string }> {
-    // Direct Google authentication with explicit email and profile
-    const googleEmail = mockGoogleEmail?.trim() || 'user@mastercloud.io';
-    const cleanEmail = googleEmail.toLowerCase();
-    const isMasterAdmin = cleanEmail === 'immaster2024@gmail.com' || cleanEmail.startsWith('admin@');
+  private async requestLocalBridge(endpoint: string, init?: RequestInit): Promise<Response | null> {
+    if (typeof fetch === 'undefined') return null;
+    const isLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1' ||
+        Boolean((window as any).masterCloudDesktop));
+    const candidates = isLocalHost
+      ? [`/api/local-drive/${endpoint}`, `http://127.0.0.1:8766/api/local-drive/${endpoint}`]
+      : [`http://127.0.0.1:8766/api/local-drive/${endpoint}`, `/api/local-drive/${endpoint}`];
 
-    const googleName =
-      mockGoogleName?.trim() ||
-      googleEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
-    const googleAvatar = mockGoogleAvatar || null;
-
-    const user: ProfileRecord = {
-      id: isMasterAdmin ? 'usr-inuka-minsara-master' : ('google-usr-' + cleanEmail.replace(/[^a-zA-Z0-9]/g, '-')),
-      email: googleEmail,
-      display_name: googleName,
-      avatar_url: googleAvatar,
-      role: isMasterAdmin ? 'admin' : 'user',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+    const { getProtectedApiHeaders } = await import('@/security/MasterApiShield');
+    const secHeaders = await getProtectedApiHeaders();
+    const mergedInit: RequestInit = {
+      ...init,
+      headers: {
+        ...secHeaders,
+        ...((init?.headers as Record<string, string>) || {}),
+      },
     };
-
-    localDb.setCurrentUser(user);
-    this.syncActiveWebSession(user);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('master_cloud_backend_mode', 'local');
-    }
-
-    if (isSupabaseConfigured) {
+    for (const url of candidates) {
       try {
-        await supabase.from('profiles').upsert({
-          id: user.id,
-          email: user.email,
-          display_name: user.display_name,
-          avatar_url: user.avatar_url,
-          role: user.role,
-          updated_at: new Date().toISOString(),
-        });
-      } catch (err) {
-        console.warn('Profile upsert fallback:', err);
+        const res = await fetch(url, mergedInit);
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && !contentType.includes('text/html')) {
+          return res;
+        }
+      } catch {
+        // Try next endpoint
       }
     }
+    return null;
+  }
 
-    await localDb.logActivity('auth', user.id, googleName, 'login_google', { email: googleEmail });
-    return { user };
+  private isUuid(value: string | null | undefined): boolean {
+    return Boolean(
+      value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+    );
+  }
+
+  private async resolveFolderRelPath(folderId: string | null): Promise<string> {
+    if (!folderId) return '';
+    const localRel = localDb.getFolderRelPath(folderId);
+    if (localRel) return localRel;
+    if (!this.isConfiguredWithSupabase() || !this.isUuid(folderId)) return '';
+    const parts: string[] = [];
+    let cur: string | null = folderId;
+    let guard = 0;
+    while (cur && this.isUuid(cur) && guard++ < 25) {
+      const folderResp: {
+        data: { id: string; name: string; parent_folder_id: string | null } | null;
+      } = await supabase
+        .from('folders')
+        .select('id,name,parent_folder_id')
+        .eq('id', cur)
+        .maybeSingle();
+      if (!folderResp.data?.name) break;
+      parts.unshift(folderResp.data.name);
+      cur = folderResp.data.parent_folder_id || null;
+    }
+    return parts.join('/');
+  }
+
+  private async resolveFileSyncInfo(
+    id: string
+  ): Promise<{ name: string; relPath: string; storagePath: string; parentFolderId: string | null } | null> {
+    const file = await this.getFileById(id).catch(() => null);
+    if (file) {
+      if (file.storage_path?.startsWith('zdrive:')) {
+        return {
+          name: file.name,
+          relPath: file.storage_path.slice('zdrive:'.length),
+          storagePath: file.storage_path,
+          parentFolderId: file.parent_folder_id || null,
+        };
+      }
+      const parentRel = await this.resolveFolderRelPath(file.parent_folder_id || null);
+      return {
+        name: file.name,
+        relPath: parentRel ? `${parentRel}/${file.name}` : file.name,
+        storagePath: file.storage_path || '',
+        parentFolderId: file.parent_folder_id || null,
+      };
+    }
+    const lf = await localDb.getFileById(id).catch(() => null);
+    if (!lf) return null;
+    return {
+      name: lf.name,
+      relPath: localDb.getFileRelPath(lf),
+      storagePath: lf.storage_path || '',
+      parentFolderId: lf.parent_folder_id || null,
+    };
+  }
+
+  private async mirrorLocalDriveOp(payload: Record<string, any>): Promise<void> {
+    await this.requestLocalBridge('fs-op', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => null);
+  }
+
+  private async mirrorLocalDriveUpload(
+    file: Blob,
+    name: string,
+    parentFolderId: string | null,
+    cloudUrl?: string
+  ): Promise<void> {
+    const parentRel = await this.resolveFolderRelPath(parentFolderId);
+    const fullRel = parentRel ? `${parentRel}/${name}` : name;
+    const headers: Record<string, string> = {
+      'x-file-path': encodeURIComponent(fullRel),
+    };
+    if (cloudUrl && cloudUrl !== 'data:empty') {
+      headers['x-cloud-url'] = encodeURIComponent(cloudUrl);
+    }
+    await this.requestLocalBridge('upload', {
+      method: 'POST',
+      headers,
+      body: file,
+    }).catch(() => null);
+  }
+
+  async loginWithGoogle(
+    _mockGoogleEmail?: string,
+    _mockGoogleName?: string,
+    _mockGoogleAvatar?: string
+  ): Promise<{ user: ProfileRecord | null; redirected?: boolean; error?: string }> {
+    // Zero Trust Policy: Disabled unverified passwordless email impersonation.
+    // Redirect through genuine verified Supabase/Google OAuth 2.0 flow only.
+    if (isSupabaseConfigured) {
+      return this.loginWithOAuth('google');
+    }
+    return {
+      user: null,
+      error: 'Zero Trust Auth requires verified Google OAuth configuration (unverified passwordless Google login disabled).',
+    };
   }
 
   async loginWithOAuth(provider: 'google' | 'github' | 'azure'): Promise<{ user: ProfileRecord | null; redirected?: boolean; error?: string }> {
@@ -264,34 +343,17 @@ class UnifiedApiService {
 
   async login(email: string, password: string): Promise<{ user: ProfileRecord | null; error?: string }> {
     const cleanEmail = email.trim().toLowerCase();
-
-    // 1. Guaranteed Master Admin Login for immaster2024@gmail.com
-    if (cleanEmail === 'immaster2024@gmail.com') {
-      if (password !== 'arduino2024') {
-        return { user: null, error: 'Incorrect password for immaster2024@gmail.com' };
-      }
-      const adminUser: ProfileRecord = {
-        id: 'usr-inuka-minsara-master',
-        email: 'immaster2024@gmail.com',
-        display_name: 'Inuka Minsara',
-        avatar_url: null,
-        role: 'admin',
-        created_at: new Date(Date.now() - 90 * 86400000).toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-      localDb.setCurrentUser(adminUser);
-      this.syncActiveWebSession(adminUser);
-      await localDb.logActivity('auth', adminUser.id, adminUser.display_name, 'login', { admin: true });
-      return { user: adminUser };
+    if (!cleanEmail || !password) {
+      return { user: null, error: 'Email and password are required.' };
     }
 
     if (this.isConfiguredWithSupabase()) {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
       if (error) {
         if (error.message.toLowerCase().includes('email not confirmed')) {
           return {
             user: null,
-            error: 'Email not confirmed. Please check your inbox to verify your email, or disable email confirmation in your Supabase Auth settings.',
+            error: 'Email not confirmed. Please check your inbox to verify your email.',
           };
         }
         return { user: null, error: error.message };
@@ -305,10 +367,10 @@ class UnifiedApiService {
           .single();
         const userObj: ProfileRecord = {
           id: data.user.id,
-          email: data.user.email || email,
+          email: data.user.email || cleanEmail,
           display_name: profile?.display_name || data.user.user_metadata?.full_name || data.user.email?.split('@')[0] || 'User',
           avatar_url: profile?.avatar_url || data.user.user_metadata?.avatar_url || data.user.user_metadata?.picture || null,
-          role: profile?.role || (email.toLowerCase().startsWith('admin@') ? 'admin' : 'user'),
+          role: profile?.role || (data.user.app_metadata?.role === 'admin' ? 'admin' : 'user'),
           created_at: data.user.created_at,
           updated_at: data.user.updated_at || data.user.created_at,
         };
@@ -317,23 +379,9 @@ class UnifiedApiService {
         return { user: userObj };
       }
     }
-    // Local mode fallback
-    const user: ProfileRecord = {
-      id: 'usr-' + Date.now(),
-      email: email.trim(),
-      display_name: email.trim().split('@')[0],
-      avatar_url: null,
-      role: email.trim().toLowerCase().startsWith('admin@') ? 'admin' : 'user',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    localDb.setCurrentUser(user);
-    this.syncActiveWebSession(user);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('master_cloud_backend_mode', 'local');
-    }
-    await localDb.logActivity('auth', user.id, email.trim(), 'login', {});
-    return { user };
+
+    // Verified Local Mode Authentication (salted SHA-256 credential store — no hardcoded passwords)
+    return localDb.authenticateLocalAccount(cleanEmail, password);
   }
 
   async signup(email: string, password: string, displayName: string): Promise<{ user: ProfileRecord | null; error?: string }> {
@@ -365,19 +413,8 @@ class UnifiedApiService {
       localDb.setCurrentUser(userObj);
       return { user: userObj };
     }
-    // Local mode signup
-    const newUser: ProfileRecord = {
-      id: 'usr-' + Date.now(),
-      email: email.trim(),
-      display_name: displayName.trim() || email.trim().split('@')[0],
-      avatar_url: null,
-      role: 'user',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    localDb.setCurrentUser(newUser);
-    await localDb.logActivity('account', newUser.id, displayName.trim(), 'signup', { email: email.trim() });
-    return { user: newUser };
+    // Local mode verified signup
+    return localDb.registerLocalAccount(email.trim(), password, displayName.trim());
   }
 
   async logout(): Promise<void> {
@@ -441,12 +478,16 @@ class UnifiedApiService {
 
   async getFolders(parentFolderId: string | null = null, includeDeleted: boolean = false): Promise<FolderItem[]> {
     const localFolders = await localDb.getFolders(parentFolderId, includeDeleted);
+    if (parentFolderId && !this.isUuid(parentFolderId)) {
+      return localFolders;
+    }
     if (this.isConfiguredWithSupabase()) {
       try {
         const user = (await supabase.auth.getUser()).data.user;
         if (user) {
+          const { data: profRow } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+          const isMasterAccount = profRow?.role === 'admin';
           const currentEmail = (user.email || '').trim().toLowerCase();
-          const isMasterAccount = currentEmail === 'immaster2024@gmail.com' || currentEmail.startsWith('admin@');
 
           let query = supabase.from('folders').select('*, owner:profiles(*)');
           if (!isMasterAccount) {
@@ -467,10 +508,18 @@ class UnifiedApiService {
             const remoteFolders = isMasterAccount ? (data as FolderItem[]) : (data as FolderItem[]).filter(f => f.owner_id === user.id);
             const remoteMap = new Map(remoteFolders.map((f) => [f.name.toLowerCase(), f]));
             const merged = [...remoteFolders];
-            for (const lf of localFolders) {
+            const remoteParentRel = parentFolderId && !includeDeleted ? await this.resolveFolderRelPath(parentFolderId) : '';
+            const extraByPath = remoteParentRel ? localDb.getFoldersByRelPath(remoteParentRel) : [];
+            const allLocalFolders = [...localFolders, ...extraByPath];
+            const seenLocal = new Set<string>();
+
+            for (const lf of allLocalFolders) {
+              const key = lf.name.toLowerCase();
+              if (seenLocal.has(key)) continue;
+              seenLocal.add(key);
               const isUserOwned = isMasterAccount ? true : (lf.owner_id === user.id || Boolean(lf.owner_id && lf.owner_id.includes(currentEmail.split('@')[0])));
-              if (!remoteMap.has(lf.name.toLowerCase()) && isUserOwned) {
-                merged.push(lf);
+              if (!remoteMap.has(key) && isUserOwned) {
+                merged.push(parentFolderId && !includeDeleted ? { ...lf, parent_folder_id: parentFolderId } : lf);
               }
             }
             return merged;
@@ -484,24 +533,41 @@ class UnifiedApiService {
   }
 
   async getFolderById(id: string): Promise<FolderRecord | null> {
-    if (this.isConfiguredWithSupabase()) {
-      const { data, error } = await supabase.from('folders').select('*').eq('id', id).single();
-      if (error) return null;
-      return data;
+    if (this.isConfiguredWithSupabase() && this.isUuid(id)) {
+      const { data, error } = await supabase.from('folders').select('*').eq('id', id).maybeSingle();
+      if (!error && data) return data;
     }
     return localDb.getFolderById(id);
   }
 
   async getFolderAncestors(folderId: string | null): Promise<FolderRecord[]> {
+    if (this.isConfiguredWithSupabase() && folderId) {
+      try {
+        const ancestors: FolderRecord[] = [];
+        let cur: string | null = folderId;
+        let guard = 0;
+        while (cur && guard++ < 25) {
+          const folder = await this.getFolderById(cur);
+          if (!folder) break;
+          ancestors.unshift(folder);
+          cur = folder.parent_folder_id;
+        }
+        if (ancestors.length > 0) return ancestors;
+      } catch {}
+    }
     return localDb.getFolderAncestors(folderId);
   }
 
   async createFolder(name: string, parentFolderId: string | null = null, color?: string): Promise<FolderRecord> {
+    const cleanName = name.trim();
+    const parentRel = await this.resolveFolderRelPath(parentFolderId);
+    const relPath = parentRel ? `${parentRel}/${cleanName}` : cleanName;
+
     if (this.isConfiguredWithSupabase()) {
       try {
         const user = (await supabase.auth.getUser()).data.user;
         if (user) {
-          // Ensure profile exists in Supabase
+          // Ensure profile exists in Supabase (never upsert role from client)
           const meta = user.user_metadata || {};
           const displayName = meta.full_name || meta.name || user.email?.split('@')[0] || 'User';
           await supabase.from('profiles').upsert({
@@ -509,7 +575,6 @@ class UnifiedApiService {
             email: user.email || '',
             display_name: displayName,
             avatar_url: meta.avatar_url || meta.picture || null,
-            role: user.email?.toLowerCase().startsWith('admin@') || user.email?.toLowerCase() === 'immaster2024@gmail.com' ? 'admin' : 'user',
             updated_at: new Date().toISOString(),
           }, { onConflict: 'id' });
 
@@ -518,12 +583,16 @@ class UnifiedApiService {
             .insert({
               owner_id: user.id,
               parent_folder_id: parentFolderId,
-              name: name.trim(),
+              name: cleanName,
               color: color || '#3b82f6',
             })
             .select()
             .single();
-          if (!error && data) return data;
+          if (!error && data) {
+            await this.mirrorLocalDriveOp({ op: 'mkdir', relPath, name: cleanName });
+            await localDb.syncWithLocalDrive(parentFolderId, true);
+            return data;
+          }
           console.warn('Supabase createFolder insert error:', error);
         }
       } catch (err) {
@@ -534,56 +603,98 @@ class UnifiedApiService {
   }
 
   async renameFolder(id: string, newName: string): Promise<FolderRecord> {
-    if (this.isConfiguredWithSupabase()) {
+    const cleanNewName = newName.trim();
+    const oldRel = await this.resolveFolderRelPath(id);
+    const parentIdx = oldRel.lastIndexOf('/');
+    const parentRel = parentIdx >= 0 ? oldRel.slice(0, parentIdx) : '';
+    const newRelPath = parentRel ? `${parentRel}/${cleanNewName}` : cleanNewName;
+
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfolder-') && !id.startsWith('folder-')) {
       const { data, error } = await supabase
         .from('folders')
-        .update({ name: newName.trim(), updated_at: new Date().toISOString() })
+        .update({ name: cleanNewName, updated_at: new Date().toISOString() })
         .eq('id', id)
         .select()
         .single();
+      if (!error && data) {
+        if (oldRel) {
+          await this.mirrorLocalDriveOp({ op: 'rename', relPath: oldRel, newRelPath });
+        }
+        await localDb.syncWithLocalDrive(data.parent_folder_id ?? null, true);
+        return data;
+      }
       if (error) throw error;
-      return data;
     }
     return localDb.renameFolder(id, newName);
   }
 
   async moveFolder(id: string, newParentFolderId: string | null): Promise<FolderRecord> {
-    if (this.isConfiguredWithSupabase()) {
+    const existingFolder = await this.getFolderById(id).catch(() => null);
+    const oldRel = await this.resolveFolderRelPath(id);
+    const newParentRel = await this.resolveFolderRelPath(newParentFolderId);
+    const folderName = existingFolder?.name || oldRel.split('/').pop() || '';
+    const newRelPath = newParentRel ? `${newParentRel}/${folderName}` : folderName;
+
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfolder-') && !id.startsWith('folder-')) {
       const { data, error } = await supabase
         .from('folders')
         .update({ parent_folder_id: newParentFolderId, updated_at: new Date().toISOString() })
         .eq('id', id)
         .select()
         .single();
+      if (!error && data) {
+        if (oldRel && newRelPath) {
+          await this.mirrorLocalDriveOp({ op: 'rename', relPath: oldRel, newRelPath });
+        }
+        await localDb.syncWithLocalDrive(newParentFolderId, true);
+        return data;
+      }
       if (error) throw error;
-      return data;
     }
     return localDb.moveFolder(id, newParentFolderId);
   }
 
   async softDeleteFolder(id: string): Promise<void> {
-    if (this.isConfiguredWithSupabase()) {
-      const now = new Date().toISOString();
-      await supabase.from('folders').update({ deleted_at: now }).eq('id', id);
-      return;
+    const relPath = await this.resolveFolderRelPath(id);
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfolder-') && !id.startsWith('folder-')) {
+      try {
+        const now = new Date().toISOString();
+        await supabase.from('folders').update({ deleted_at: now }).eq('id', id);
+      } catch {}
     }
-    return localDb.softDeleteFolder(id);
+    await localDb.softDeleteFolder(id).catch(() => {});
+    if (relPath) {
+      await this.mirrorLocalDriveOp({ op: 'trash', relPath });
+    }
+    await localDb.syncWithLocalDrive(null, true);
   }
 
   async restoreFolder(id: string): Promise<void> {
-    if (this.isConfiguredWithSupabase()) {
-      await supabase.from('folders').update({ deleted_at: null }).eq('id', id);
-      return;
+    const relPath = await this.resolveFolderRelPath(id);
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfolder-') && !id.startsWith('folder-')) {
+      try {
+        await supabase.from('folders').update({ deleted_at: null }).eq('id', id);
+      } catch {}
     }
-    return localDb.restoreFolder(id);
+    await localDb.restoreFolder(id).catch(() => {});
+    if (relPath) {
+      await this.mirrorLocalDriveOp({ op: 'restore', relPath });
+    }
+    await localDb.syncWithLocalDrive(null, true);
   }
 
   async permanentDeleteFolder(id: string): Promise<void> {
-    if (this.isConfiguredWithSupabase()) {
-      await supabase.from('folders').delete().eq('id', id);
-      return;
+    const relPath = await this.resolveFolderRelPath(id);
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfolder-') && !id.startsWith('folder-')) {
+      try {
+        await supabase.from('folders').delete().eq('id', id);
+      } catch {}
     }
-    return localDb.permanentDeleteFolder(id);
+    await localDb.permanentDeleteFolder(id).catch(() => {});
+    if (relPath) {
+      await this.mirrorLocalDriveOp({ op: 'delete', relPath });
+    }
+    await localDb.syncWithLocalDrive(null, true);
   }
 
   async toggleStarFolder(id: string): Promise<boolean> {
@@ -620,12 +731,16 @@ class UnifiedApiService {
   // --- Files ---
   async getFiles(parentFolderId: string | null = null, includeDeleted: boolean = false): Promise<FileItem[]> {
     const localFiles = await localDb.getFiles(parentFolderId, includeDeleted);
+    if (parentFolderId && !this.isUuid(parentFolderId)) {
+      return localFiles;
+    }
     if (this.isConfiguredWithSupabase()) {
       try {
         const user = (await supabase.auth.getUser()).data.user;
         if (user) {
+          const { data: profRow } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+          const isMasterAccount = profRow?.role === 'admin';
           const currentEmail = (user.email || '').trim().toLowerCase();
-          const isMasterAccount = currentEmail === 'immaster2024@gmail.com' || currentEmail.startsWith('admin@');
 
           let query = supabase.from('files').select('*, owner:profiles(*)');
           if (!isMasterAccount) {
@@ -646,10 +761,18 @@ class UnifiedApiService {
             const remoteFiles = isMasterAccount ? (data as FileItem[]) : (data as FileItem[]).filter(f => f.owner_id === user.id);
             const remoteMap = new Map(remoteFiles.map((f) => [f.name.toLowerCase(), f]));
             const merged = [...remoteFiles];
-            for (const lf of localFiles) {
+            const remoteParentRel = parentFolderId && !includeDeleted ? await this.resolveFolderRelPath(parentFolderId) : '';
+            const extraByPath = remoteParentRel ? localDb.getFilesByRelPath(remoteParentRel) : [];
+            const allLocalFiles = [...localFiles, ...extraByPath];
+            const seenLocal = new Set<string>();
+
+            for (const lf of allLocalFiles) {
+              const key = lf.name.toLowerCase();
+              if (seenLocal.has(key)) continue;
+              seenLocal.add(key);
               const isUserOwned = isMasterAccount ? true : (lf.owner_id === user.id || Boolean(lf.owner_id && lf.owner_id.includes(currentEmail.split('@')[0])));
-              if (!remoteMap.has(lf.name.toLowerCase()) && isUserOwned) {
-                merged.push(lf);
+              if (!remoteMap.has(key) && isUserOwned) {
+                merged.push(parentFolderId && !includeDeleted ? { ...lf, parent_folder_id: parentFolderId } : lf);
               }
             }
             return merged;
@@ -663,14 +786,13 @@ class UnifiedApiService {
   }
 
   async getFileById(id: string): Promise<FileItem | null> {
-    if (this.isConfiguredWithSupabase()) {
+    if (this.isConfiguredWithSupabase() && this.isUuid(id)) {
       const { data, error } = await supabase
         .from('files')
         .select('*, owner:profiles(*), versions:file_versions(*)')
         .eq('id', id)
-        .single();
-      if (error) return null;
-      return data as FileItem;
+        .maybeSingle();
+      if (!error && data) return data as FileItem;
     }
     return localDb.getFileById(id);
   }
@@ -680,11 +802,17 @@ class UnifiedApiService {
     parentFolderId: string | null = null,
     onProgress?: (progress: number, bytesUploaded: number) => void
   ): Promise<FileItem> {
+    const { validateUploadFile } = await import('@/security/MasterStorageShield');
+    const preCheck = await validateUploadFile(file);
+    if (!preCheck.valid) {
+      throw new Error(`Security Shield blocked upload: ${preCheck.reasons.join('; ')}`);
+    }
+
     if (this.isConfiguredWithSupabase()) {
       try {
         const user = (await supabase.auth.getUser()).data.user;
         if (user) {
-          // Ensure profile & quota row exist in Supabase
+          // Ensure profile & quota row exist in Supabase (never upsert role from client)
           const meta = user.user_metadata || {};
           const displayName = meta.full_name || meta.name || user.email?.split('@')[0] || 'User';
           await supabase.from('profiles').upsert({
@@ -692,7 +820,6 @@ class UnifiedApiService {
             email: user.email || '',
             display_name: displayName,
             avatar_url: meta.avatar_url || meta.picture || null,
-            role: user.email?.toLowerCase().startsWith('admin@') || user.email?.toLowerCase() === 'immaster2024@gmail.com' ? 'admin' : 'user',
             updated_at: new Date().toISOString(),
           }, { onConflict: 'id' });
 
@@ -700,7 +827,7 @@ class UnifiedApiService {
             user_id: user.id,
             total_quota_bytes: 10995116277760,
             used_storage_bytes: 0,
-          }, { onConflict: 'user_id' });
+          }, { onConflict: 'user_id', ignoreDuplicates: true });
 
           // Server-side Quota Enforcement: Verify (used + incoming) <= 10 TB
           const { data: quota } = await supabase
@@ -739,16 +866,9 @@ class UnifiedApiService {
             // Cache locally for instant preview
             await binaryStorage.saveBlob(storagePath, file);
 
-            // If running on localhost, also write file directly to Z:\ (D:\MasterCloudDrive)
-            if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-              try {
-                fetch('/api/local-drive/upload', {
-                  method: 'POST',
-                  headers: { 'x-file-path': encodeURIComponent(file.name) },
-                  body: file,
-                }).catch(() => {});
-              } catch {}
-            }
+            // Two-way mirror: also write file directly into Z:\ (including folder path & cloud URL)
+            await this.mirrorLocalDriveUpload(file, file.name, parentFolderId, storagePath);
+            await localDb.syncWithLocalDrive(parentFolderId, true);
 
             // Update used quota in database
             if (quota) {
@@ -803,6 +923,8 @@ class UnifiedApiService {
 
           if (!error && fileData) {
             await binaryStorage.saveBlob(storagePath, blob);
+            await this.mirrorLocalDriveUpload(blob, name, parentFolderId, storagePath);
+            await localDb.syncWithLocalDrive(parentFolderId, true);
             return fileData as FileItem;
           }
         }
@@ -869,10 +991,54 @@ class UnifiedApiService {
   }
 
   async renameFile(id: string, newName: string): Promise<FileRecord> {
+    const cleanNewName = newName.trim();
+    const info = await this.resolveFileSyncInfo(id);
+    const parentIdx = info?.relPath ? info.relPath.lastIndexOf('/') : -1;
+    const parentRel = parentIdx >= 0 && info ? info.relPath.slice(0, parentIdx) : '';
+    const newRel = parentRel ? `${parentRel}/${cleanNewName}` : cleanNewName;
+    const ext = cleanNewName.split('.').pop()?.toLowerCase() || '';
+
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfile-') && !id.startsWith('file-')) {
+      const { data, error } = await supabase
+        .from('files')
+        .update({ name: cleanNewName, extension: ext, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .select('*, owner:profiles(*)')
+        .single();
+      if (!error && data) {
+        if (info?.relPath) {
+          await this.mirrorLocalDriveOp({ op: 'rename', relPath: info.relPath, newRelPath: newRel });
+        }
+        await localDb.syncWithLocalDrive(data.parent_folder_id ?? null, true);
+        return data as FileRecord;
+      }
+      if (error) throw error;
+    }
     return localDb.renameFile(id, newName);
   }
 
   async moveFile(id: string, newParentFolderId: string | null): Promise<FileRecord> {
+    const info = await this.resolveFileSyncInfo(id);
+    const newParentRel = await this.resolveFolderRelPath(newParentFolderId);
+    const fileName = info?.name || '';
+    const newRel = newParentRel && fileName ? `${newParentRel}/${fileName}` : fileName;
+
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfile-') && !id.startsWith('file-')) {
+      const { data, error } = await supabase
+        .from('files')
+        .update({ parent_folder_id: newParentFolderId, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .select('*, owner:profiles(*)')
+        .single();
+      if (!error && data) {
+        if (info?.relPath && newRel) {
+          await this.mirrorLocalDriveOp({ op: 'rename', relPath: info.relPath, newRelPath: newRel });
+        }
+        await localDb.syncWithLocalDrive(newParentFolderId, true);
+        return data as FileRecord;
+      }
+      if (error) throw error;
+    }
     return localDb.moveFile(id, newParentFolderId);
   }
 
@@ -927,30 +1093,45 @@ class UnifiedApiService {
   }
 
   async softDeleteFile(id: string): Promise<void> {
-    if (this.isConfiguredWithSupabase()) {
+    const info = await this.resolveFileSyncInfo(id);
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfile-') && !id.startsWith('file-')) {
       try {
         await supabase.from('files').update({ deleted_at: new Date().toISOString() }).eq('id', id);
       } catch {}
     }
-    return localDb.softDeleteFile(id);
+    await localDb.softDeleteFile(id).catch(() => {});
+    if (info?.relPath) {
+      await this.mirrorLocalDriveOp({ op: 'trash', relPath: info.relPath });
+    }
+    await localDb.syncWithLocalDrive(null, true);
   }
 
   async restoreFile(id: string): Promise<void> {
-    if (this.isConfiguredWithSupabase()) {
+    const info = await this.resolveFileSyncInfo(id);
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfile-') && !id.startsWith('file-')) {
       try {
         await supabase.from('files').update({ deleted_at: null }).eq('id', id);
       } catch {}
     }
-    return localDb.restoreFile(id);
+    await localDb.restoreFile(id).catch(() => {});
+    if (info?.relPath) {
+      await this.mirrorLocalDriveOp({ op: 'restore', relPath: info.relPath });
+    }
+    await localDb.syncWithLocalDrive(null, true);
   }
 
   async permanentDeleteFile(id: string): Promise<void> {
-    if (this.isConfiguredWithSupabase()) {
+    const info = await this.resolveFileSyncInfo(id);
+    if (this.isConfiguredWithSupabase() && !id.startsWith('zfile-') && !id.startsWith('file-')) {
       try {
         await supabase.from('files').delete().eq('id', id);
       } catch {}
     }
-    return localDb.permanentDeleteFile(id);
+    await localDb.permanentDeleteFile(id).catch(() => {});
+    if (info?.relPath) {
+      await this.mirrorLocalDriveOp({ op: 'delete', relPath: info.relPath });
+    }
+    await localDb.syncWithLocalDrive(null, true);
   }
 
   async emptyTrash(): Promise<void> {
@@ -1081,8 +1262,8 @@ class UnifiedApiService {
       try {
         const user = (await supabase.auth.getUser()).data.user;
         if (user) {
-          const currentEmail = (user.email || '').trim().toLowerCase();
-          const isMasterAccount = currentEmail === 'immaster2024@gmail.com' || currentEmail.startsWith('admin@');
+          const { data: profRow } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+          const isMasterAccount = profRow?.role === 'admin';
 
           let filesQuery = supabase.from('files').select('*, owner:profiles(*)').eq('is_starred', true).is('deleted_at', null).order('name');
           let foldersQuery = supabase.from('folders').select('*, owner:profiles(*)').eq('is_starred', true).is('deleted_at', null).order('name');
@@ -1130,19 +1311,19 @@ class UnifiedApiService {
       try {
         const user = (await supabase.auth.getUser()).data.user;
         if (user) {
-          const currentEmail = (user.email || '').trim().toLowerCase();
-          const isMasterAccount = currentEmail === 'immaster2024@gmail.com' || currentEmail.startsWith('admin@');
+          const { data: profRow } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+          const isMasterAccount = profRow?.role === 'admin';
 
-          let query = supabase
+          let recentQuery = supabase
             .from('files')
             .select('*, owner:profiles(*)')
             .is('deleted_at', null);
 
           if (!isMasterAccount) {
-            query = query.eq('owner_id', user.id);
+            recentQuery = recentQuery.eq('owner_id', user.id);
           }
 
-          const { data, error } = await query
+          const { data, error } = await recentQuery
             .order('updated_at', { ascending: false })
             .limit(limit);
           const remoteFiles = (!error && Array.isArray(data)) ? (data as FileItem[]).filter(f => isMasterAccount || f.owner_id === user.id) : [];
@@ -1174,8 +1355,9 @@ class UnifiedApiService {
       try {
         const user = (await supabase.auth.getUser()).data.user;
         if (user) {
+          const { data: profRow } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+          const isMasterAccount = profRow?.role === 'admin';
           const currentEmail = (user.email || '').trim().toLowerCase();
-          const isMasterAccount = currentEmail === 'immaster2024@gmail.com' || currentEmail.startsWith('admin@');
 
           let mediaQuery = supabase
             .from('files')
@@ -1220,8 +1402,9 @@ class UnifiedApiService {
       try {
         const user = (await supabase.auth.getUser()).data.user;
         if (user) {
+          const { data: profRow } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+          const isMasterAccount = profRow?.role === 'admin';
           const currentEmail = (user.email || '').trim().toLowerCase();
-          const isMasterAccount = currentEmail === 'immaster2024@gmail.com' || currentEmail.startsWith('admin@');
           const q = query.trim();
           let fileQuery = supabase
             .from('files')

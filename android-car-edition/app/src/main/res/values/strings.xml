@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MASTER CLOUD</string>
+    <string name="app_subtitle">CAR EDITION</string>
+    <string name="nav_home">Control</string>
+    <string name="nav_ram">RAM</string>
+    <string name="nav_drive">Drive</string>
+    <string name="nav_gpu">GPU</string>
+    <string name="nav_ai">AI 15B</string>
+    <string name="nav_player">Player</string>
+    <string name="nav_play">Music</string>
+    <string name="nav_settings">System</string>
+    <string name="play_channel_name">Master Play Audio</string>
+</resources>

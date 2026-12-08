@@ -148,7 +148,7 @@ export function AdminPage() {
   const [flags, setFlags] = useState({
     publicRegistration: true,
     windowsVirtualDrive: true,
-    masterCanvas: false,
+    masterCanvas: true,
     zeroTrustAudit: true,
     maintenanceMode: false,
   });
